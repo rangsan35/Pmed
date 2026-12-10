@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <title>P care — ระบบร้านอุปกรณ์การแพทย์</title>
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
-  <script>window.PMED_MODE = "pages"; window.PMED_API_URL = "https://script.google.com/macros/s/AKfycbyVY0h__wzeSsscvqjQ0lV6geCvpyPN_ztsJTPbUaoBPUqGIjkjTdz_9HmME1aOPktq/exec";</script>
+  <script>window.PMED_MODE = "pages"; window.PMED_API_URL = "https://script.google.com/macros/s/AKfycbxw2_PsYhCsecc5nwoQ5boKDqWY9mCzoT_38ExbKOf6GNUJvTbGjfNQcnYJyAttJAqP/exec";</script>
 
   <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
   <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" rel="stylesheet">
@@ -95,7 +95,7 @@
     setTimeout(function () { window.__bootErr('ระบบไม่ตอบสนองภายใน 30 วินาที — ลองโหลดหน้าใหม่ ถ้ายังเป็นอยู่ ให้ตรวจไฟล์ตามด้านล่าง'); }, 30000);
   </script>
 </head>
-<body data-version="0.1.0" data-app-url="https://script.google.com/macros/s/AKfycbyVY0h__wzeSsscvqjQ0lV6geCvpyPN_ztsJTPbUaoBPUqGIjkjTdz_9HmME1aOPktq/exec">
+<body data-version="0.1.0 · build 10/12/2569 18:29" data-app-url="https://script.google.com/macros/s/AKfycbxw2_PsYhCsecc5nwoQ5boKDqWY9mCzoT_38ExbKOf6GNUJvTbGjfNQcnYJyAttJAqP/exec">
   <div id="app"><div class="d-flex justify-content-center align-items-center vh-100"><div class="spinner-border text-success"></div></div></div>
   <div id="toasts" class="toast-container position-fixed top-0 end-0 p-3"></div>
   <div id="printArea"></div>
@@ -420,7 +420,8 @@ var App = {
           <button class="btn btn-sm btn-outline-light" id="mnHelp" title="คู่มือของหน้านี้"><i class="bi bi-question-circle"></i></button>
           <div class="dropdown"><button class="btn btn-sm btn-outline-light" data-bs-toggle="dropdown"><i class="bi bi-person-circle"></i></button>
             <ul class="dropdown-menu dropdown-menu-end">
-              <li><span class="dropdown-item-text small">${App.user.display_name}<br><span class="text-muted">${ROLE_TH[App.user.role]}</span></span></li>
+              <li><span class="dropdown-item-text small">${App.user.display_name}<br><span class="text-muted">${ROLE_TH[App.user.role]}</span>
+                <br><span class="text-muted" style="font-size:.75em">v${document.body.dataset.version}</span></span></li>
               <li><a class="dropdown-item" href="#/help"><i class="bi bi-book"></i> คู่มือการใช้งาน</a></li>
               <li><a class="dropdown-item clickable" id="mnPin">เปลี่ยน PIN</a></li>
               <li><a class="dropdown-item clickable" id="mnRefresh">โหลดข้อมูลสินค้าใหม่</a></li>
@@ -1033,7 +1034,7 @@ var Print = {
       <div class="c"><b>${title}</b>${h.print_count > 0 ? html`<br><b>** สำเนา **</b>` : ''}${h.status === 'VOID' ? html`<br><b>** ยกเลิก **</b>` : ''}</div>
       <div>เลขที่ ${h.doc_no}<br>วันที่ ${dtTH(h.doc_date)}<br>พนักงาน ${d.cashier}</div><hr>
       <table>${d.items.map(function (i) {
-        return html`<tr><td colspan="2">${i.name_snapshot}${i.vat_type !== 'VAT' ? ' (ยกเว้น VAT)' : ''}</td></tr>
+        return html`<tr><td colspan="2">${i.name_snapshot}${s.vat_registered && i.vat_type === 'EXEMPT' ? ' (ยกเว้น VAT)' : ''}</td></tr>
           <tr><td>&nbsp;${qtyFmt(i.qty)} ${i.unit} × ${money(i.unit_price)}${i.discount_line ? ' ลด ' + money(i.discount_line) : ''}</td><td class="r">${money(i.line_total)}</td></tr>`;
       })}</table><hr>
       <table>
@@ -1696,12 +1697,12 @@ var Recv = {
     Recv.st.lines.forEach(function (l) {
       var p = Catalog.byId[l.product_id] || {};
       var lt = r2((Number(l.qty) || 0) * (Number(l.unit_cost) || 0)); l._t = lt; sub += lt;
-      if ((p.vat_type || 'VAT') === 'VAT') vb += lt;
+      if (Recv.st.supplier_vat !== false && (p.vat_type || 'VAT') !== 'EXEMPT') vb += lt;
     });
     sub = r2(sub);
     var disc = Number(Recv.st.discount) || 0;
     var vbase = sub ? r2(vb - disc * vb / sub) : 0;
-    var vat = App.settings.vat_active ? r2(vbase * Number(App.settings.vat_rate || 7) / 100) : 0;
+    var vat = r2(vbase * Number(App.settings.vat_rate || 7) / 100);   // VAT ตามใบกำกับผู้ขาย (ร้านไม่จด VAT: ระบบรวมเป็นต้นทุน)
     if (Recv.st.vat_amount !== '' && Recv.st.vat_amount !== null) vat = Number(Recv.st.vat_amount);
     return { sub: sub, disc: disc, vat: vat, total: r2(sub - disc + vat) };
   },
@@ -1714,7 +1715,7 @@ var Recv = {
         <div class="d-flex justify-content-between"><b>${p.name}</b><button class="btn btn-sm btn-outline-danger" data-act="del"><i class="bi bi-x"></i></button></div>
         <div class="row g-1 mt-1">
           <div class="col-4 col-md-2"><label class="small text-muted">จำนวน (${l.unit})</label><input class="form-control form-control-sm" type="number" inputmode="decimal" step="any" data-f="qty" value="${l.qty}"></div>
-          <div class="col-4 col-md-2"><label class="small text-muted">ทุน/หน่วย (ก่อน VAT)</label><input class="form-control form-control-sm" type="number" inputmode="decimal" step="any" data-f="unit_cost" value="${l.unit_cost}"></div>
+          <div class="col-4 col-md-2"><label class="small text-muted">${Recv.st.supplier_vat !== false ? "ทุน/หน่วย (ก่อน VAT)" : "ทุน/หน่วย (ตามบิล)"}</label><input class="form-control form-control-sm" type="number" inputmode="decimal" step="any" data-f="unit_cost" value="${l.unit_cost}"></div>
           ${p.track_lot ? html`<div class="col-4 col-md-2"><label class="small text-muted">Lot *</label><input class="form-control form-control-sm" data-f="lot_no" value="${l.lot_no}"></div>
             <div class="col-6 col-md-3"><label class="small text-muted">วันหมดอายุ *</label><input class="form-control form-control-sm" type="date" data-f="exp_date" value="${l.exp_date}"></div>` : ''}
           ${p.track_serial ? html`<div class="col-12 col-md-3"><label class="small text-muted">S/N (คั่นด้วยเว้นวรรค)</label><input class="form-control form-control-sm" data-f="serial_nos" value="${l.serial_nos}"></div>` : ''}
@@ -1722,11 +1723,14 @@ var Recv = {
     })}` : html`<p class="text-muted text-center p-4">ยิงบาร์โค้ดสินค้าที่รับเข้า (โหมดกล้องยิงต่อเนื่องได้)</p>`);
     render($('#rvTot'), html`<table class="table table-sm mb-2"><tr><td>รวม</td><td class="money">${money(t.sub)}</td></tr>
       <tr><td>ส่วนลดท้ายบิล</td><td><input class="form-control form-control-sm money" type="number" id="rvDisc" value="${Recv.st.discount || ''}"></td></tr>
-      <tr><td>VAT ${App.settings.vat_active ? '' : html`<small class="text-muted">(ยังไม่จด VAT — รวมเป็นต้นทุน)</small>`}</td>
+      <tr><td colspan="2"><div class="form-check"><input class="form-check-input" type="checkbox" id="rvSupVat" ${Recv.st.supplier_vat !== false ? 'checked' : ''}>
+        <label class="form-check-label small" for="rvSupVat">ใบกำกับผู้ขายมี VAT 7%</label></div></td></tr>
+      <tr><td>VAT ${App.settings.vat_active ? '' : html`<small class="text-muted">(ร้านยังไม่จด VAT — รวมเป็นต้นทุน)</small>`}</td>
         <td><input class="form-control form-control-sm money" type="number" id="rvVat" placeholder="${money(t.vat)}" value="${Recv.st.vat_amount}"></td></tr>
       <tr class="fw-bold"><td>รวมทั้งสิ้น</td><td class="money">${money(t.total)}</td></tr></table>`);
     $('#rvDisc').onchange = function () { Recv.st.discount = Number(this.value) || 0; Recv.save(); Recv.draw(); };
     $('#rvVat').onchange = function () { Recv.st.vat_amount = this.value; Recv.save(); Recv.draw(); };
+    $('#rvSupVat').onchange = function () { Recv.st.supplier_vat = this.checked; Recv.st.vat_amount = ''; Recv.save(); Recv.draw(); };
   },
 };
 
@@ -1783,7 +1787,7 @@ App.page('receive', { title: 'รับสินค้าเข้า', short: '
       busy(this, function () {
         return api('receivePurchase', { supplier_id: st.supplier_id, supplier_invoice_no: st.supplier_invoice_no, supplier_invoice_date: st.supplier_invoice_date,
           purchase_type: st.purchase_type, pay_method: st.pay_method, discount: Number(st.discount) || 0, vat_amount: st.vat_amount, note: st.note,
-          evidence_type: st.evidence_type || 'RECEIPT', evidence_url: st.evidence_url || '',
+          evidence_type: st.evidence_type || 'RECEIPT', evidence_url: st.evidence_url || '', supplier_vat: st.supplier_vat !== false,
           items: st.lines.slice().reverse().map(function (l) { return { product_id: l.product_id, barcode: l.barcode, unit: l.unit, factor: l.factor,
             qty: Number(l.qty), unit_cost: Number(l.unit_cost), lot_no: l.lot_no, exp_date: l.exp_date, serial_nos: l.serial_nos }; }) })
           .then(function (r) {
@@ -2008,7 +2012,7 @@ App.page('products', { title: 'สินค้า', icon: 'bi-tags', nav: true, 
 
 /** ฟอร์มสินค้า (เพิ่ม/แก้) — คืน product_id ที่บันทึก */
 function editProduct(pid, presetBarcode) {
-  var p = pid ? Catalog.byId[pid] : { status: 'ACTIVE', vat_type: 'VAT', base_unit: 'ชิ้น' };
+  var p = pid ? Catalog.byId[pid] : { status: 'ACTIVE', vat_type: App.settings.vat_registered === 'TRUE' ? 'VAT' : 'NON_VAT', base_unit: 'ชิ้น' };
   var ro = !App.isMgr();
   var groups = Catalog.data.groups, units = Catalog.data.units;
   return new Promise(function (res) {
@@ -2020,7 +2024,10 @@ function editProduct(pid, presetBarcode) {
             return html`<optgroup label="${c.name}">${groups.filter(function (g) { return g.category_id === c.category_id; }).map(function (g) {
               return html`<option value="${g.group_id}" ${p.group_id === g.group_id ? 'selected' : ''}>${g.group_id} · ${g.name}</option>`; })}</optgroup>`; })}</select>
           <div class="small text-muted mt-1" id="pfHint"></div></div>
-        <div class="col-md-3"><label class="form-label small">SKU *</label><input class="form-control" name="sku" value="${p.sku || ''}" placeholder="เช่น URO-FOL-SI-16" required></div>
+        <div class="col-md-3"><label class="form-label small">SKU <span class="text-muted">(ระบบแนะนำให้ แก้ได้)</span></label>
+          <div class="input-group"><input class="form-control" name="sku" id="pfSku" value="${p.sku || ''}" placeholder="เว้นว่าง = สร้างอัตโนมัติ" autocapitalize="characters">
+          ${pid ? '' : html`<button class="btn btn-outline-secondary" type="button" id="pfSkuGen" title="สร้าง SKU ใหม่"><i class="bi bi-magic"></i></button>`}</div>
+          <div class="small text-muted mt-1" id="pfSkuList"></div></div>
         <div class="col-md-3"><label class="form-label small">สถานะ</label><select class="form-select" name="status"><option value="ACTIVE" ${p.status === 'ACTIVE' ? 'selected' : ''}>ขายอยู่</option><option value="INACTIVE" ${p.status === 'INACTIVE' ? 'selected' : ''}>ปิดการขาย</option></select></div>
         <div class="col-md-8"><label class="form-label small">ชื่อสินค้า (พิมพ์บนเอกสาร) *</label><input class="form-control" name="name" value="${p.name || ''}" required></div>
         <div class="col-md-4"><label class="form-label small">ชื่อย่อ (บิล 80 มม.)</label><input class="form-control" name="short_name" maxlength="40" value="${p.short_name || ''}"></div>
@@ -2055,7 +2062,33 @@ function editProduct(pid, presetBarcode) {
       $('#pfHint', m.el).textContent = g ? 'ช่วงราคาตลาด ' + money(g.price_min) + '–' + money(g.price_max) + ' · กำไรเป้า ' + g.margin_min + '–' + g.margin_max + '% · ' + (g.sales_strategy || '') : '';
       if (!pid && g) { $('#pfLot', m.el).checked = g.default_track_lot; $('#pfSn', m.el).checked = g.default_track_serial; $('#pfRent', m.el).checked = g.default_rentable; }
     };
-    $('[name=group_id]', m.el).onchange = hint; hint();
+    // ── SKU อัตโนมัติ: <กลุ่ม>-<ไซส์/เบอร์> หรือ <กลุ่ม>-<เลขรัน> และแสดง SKU ที่มีในกลุ่มเดียวกัน ──
+    var skuAuto = !pid && !p.sku;
+    var skuSuggest = function () {
+      var g = $('[name=group_id]', m.el).value; if (!g) return '';
+      var taken = function (s) { return Catalog.bySku[s] && Catalog.bySku[s].product_id !== pid; };
+      var v = $('[name=variant]', m.el).value.toUpperCase().replace(/[^A-Z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 15);
+      var base = g + '-' + (v || '');
+      if (v) { var c = base, i = 2; while (taken(c)) c = base + '-' + i++; return c; }
+      var n = 1, max = 0;
+      Catalog.data.products.forEach(function (x) {
+        var s = String(x.sku).toUpperCase();
+        if (s.indexOf(g + '-') === 0 && /^\d+$/.test(s.slice(g.length + 1))) max = Math.max(max, Number(s.slice(g.length + 1)));
+      });
+      n = max + 1;
+      var sku; do { sku = g + '-' + String(n++).padStart(3, '0'); } while (taken(sku));
+      return sku;
+    };
+    var skuList = function () {
+      var g = $('[name=group_id]', m.el).value;
+      var same = Catalog.data.products.filter(function (x) { return x.group_id === g && x.product_id !== pid; });
+      $('#pfSkuList', m.el).textContent = same.length ? 'ในกลุ่มนี้มี: ' + same.slice(0, 8).map(function (x) { return x.sku + ' (' + (x.variant || x.short_name || x.name).slice(0, 18) + ')'; }).join(', ') + (same.length > 8 ? ' …' : '') : '';
+    };
+    var skuRefresh = function () { if (skuAuto) $('#pfSku', m.el).value = skuSuggest(); skuList(); };
+    $('#pfSku', m.el).oninput = function () { skuAuto = false; this.value = this.value.toUpperCase(); };
+    if ($('#pfSkuGen', m.el)) $('#pfSkuGen', m.el).onclick = function () { skuAuto = true; skuRefresh(); };
+    $('[name=variant]', m.el).addEventListener('input', skuRefresh);
+    $('[name=group_id]', m.el).onchange = function () { hint(); skuRefresh(); }; hint(); skuRefresh();
     if ($('#pfSave', m.el)) $('#pfSave', m.el).onclick = function () {
       var f = formData($('#pf', m.el)); if (pid) f.product_id = pid;
       busy(this, function () { return api('saveProduct', f).then(function (r) { saved = r.product_id; toast('บันทึกแล้ว'); return Catalog.refresh(); }).then(function () { m.close(); }); });
@@ -2252,7 +2285,14 @@ App.page('settings', { title: 'ตั้งค่า', icon: 'bi-gear', nav: tru
     $('#ntPrev').onclick = function () { busy(this, function () { return api('previewAlerts').then(function (t) { $('#ntOut').textContent = t; }); }); };
   });
   if (tab === 'system') {
-    render(body, html`<div class="card p-3 mb-3"><h6>คำนวณสต็อกใหม่จากประวัติการเคลื่อนไหว</h6><p class="small text-muted">ใช้เมื่อสงสัยว่ายอดคงเหลือเพี้ยน (เช่น มีคนแก้ชีตด้วยมือ)</p>
+    render(body, html`<div class="card p-3 mb-3"><h6>เปลี่ยนประเภทภาษีของสินค้าทั้งหมด</h6>
+      <p class="small text-muted">ใช้ตอนเริ่มจด VAT: เปลี่ยนสินค้าที่เป็น "ไม่อยู่ในระบบ VAT" ทั้งหมดเป็น "มี VAT 7%" ในคลิกเดียว (สินค้าที่ได้รับยกเว้น VAT ค่อยแก้รายตัวภายหลัง)</p>
+      <div class="d-flex flex-wrap gap-2 align-items-center"><span class="small">จาก</span>
+        <select class="form-select form-select-sm" id="vtFrom" style="max-width:200px"><option value="NON_VAT">ไม่อยู่ในระบบ VAT</option><option value="">ทุกประเภท</option><option value="VAT">มี VAT 7%</option><option value="EXEMPT">ยกเว้น VAT</option></select>
+        <span class="small">เป็น</span>
+        <select class="form-select form-select-sm" id="vtTo" style="max-width:200px"><option value="VAT">มี VAT 7%</option><option value="NON_VAT">ไม่อยู่ในระบบ VAT</option><option value="EXEMPT">ยกเว้น VAT</option></select>
+        <button class="btn btn-outline-warning btn-sm" id="vtGo">เปลี่ยน</button></div></div>
+      <div class="card p-3 mb-3"><h6>คำนวณสต็อกใหม่จากประวัติการเคลื่อนไหว</h6><p class="small text-muted">ใช้เมื่อสงสัยว่ายอดคงเหลือเพี้ยน (เช่น มีคนแก้ชีตด้วยมือ)</p>
       <button class="btn btn-outline-warning btn-sm" id="syRebuild">คำนวณใหม่</button></div>
       <div class="card p-3"><h6>บันทึกบัญชีเอง (ทุนเริ่มต้น / ค่าเสื่อมราคา ฯลฯ)</h6><div id="mjLines"></div>
       <div class="row g-2 mt-1"><div class="col-md-3"><input type="date" class="form-control form-control-sm" id="mjDate" value="${isoDate()}"></div>
@@ -2273,6 +2313,13 @@ App.page('settings', { title: 'ตั้งค่า', icon: 'bi-gear', nav: tru
       busy(this, function () { return api('manualJournal', { date: $('#mjDate').value, memo: $('#mjMemo').value,
         lines: mj.filter(function (l) { return l.a; }).map(function (l) { return { account_code: l.a, debit: l.d, credit: l.c }; }) })
         .then(function () { toast('บันทึกบัญชีแล้ว'); mj = [{ a: '', d: '', c: '' }, { a: '', d: '', c: '' }]; drawMj(); }); });
+    };
+    $('#vtGo').onclick = function () {
+      var btn = this, from = $('#vtFrom').value, to = $('#vtTo').value;
+      var n = Catalog.data.products.filter(function (x) { return (x.vat_type || 'VAT') !== to && (!from || (x.vat_type || 'VAT') === from); }).length;
+      confirmBox('เปลี่ยนประเภทภาษีสินค้า ' + n + ' รายการ?', 'เปลี่ยน').then(function (y) {
+        if (y) busy(btn, function () { return api('setAllVatType', { from: from, to: to }).then(function (r) { toast('เปลี่ยนแล้ว ' + r.changed + ' รายการ'); return Catalog.refresh(); }); });
+      });
     };
     $('#syRebuild').onclick = function () { busy(this, function () { return api('rebuildStock').then(function (r) { toast('แก้ไข ' + r.fixed + ' รายการ'); Catalog.refresh(); }); }); };
   }
@@ -2973,7 +3020,7 @@ var HELP = [
       <li>เลือกประเภทหลักฐาน + กด <b>📷 ถ่ายรูปใบเสร็จ</b> → <b>บันทึกรับสินค้า</b></li></ol>
     <ul><li>ร่างใบรับสินค้าเก็บในเครื่องอัตโนมัติ ปิดหน้าแล้วกลับมาทำต่อได้ (รูปที่ยังไม่บันทึกจะไม่ถูกเก็บ)</li>
       <li>ยิงเจอบาร์โค้ดที่ยังไม่มีในระบบ: ระบบถาม <b>ผูกกับสินค้าเดิม</b> (ใส่จำนวนต่อหน่วย เช่น แพ็ค 10) หรือ <b>สร้างสินค้าใหม่</b> (ผู้จัดการ)</li>
-      <li>ร้านไม่จด VAT: VAT ในใบกำกับผู้ขายรวมเป็นต้นทุนสินค้าให้อัตโนมัติ</li>
+      <li>ติ๊ก/เอาติ๊กออก <b>"ใบกำกับผู้ขายมี VAT 7%"</b> ตามบิลที่ได้รับ (ซื้อจากร้านเล็กที่ไม่เก็บ VAT ให้เอาติ๊กออก) · ร้านไม่จด VAT: VAT ที่จ่ายรวมเป็นต้นทุนสินค้าให้อัตโนมัติ</li>
       <li>ดูใบรับสินค้าย้อนหลัง/แนบรูปเพิ่ม: เมนู <b>ประวัติรับสินค้า</b></li></ul>` },
 
   { id: 'stock', title: 'สต็อกและวันหมดอายุ', icon: 'bi-boxes', roles: R_ALL4, body: `
@@ -2997,7 +3044,9 @@ var HELP = [
   { id: 'products', title: 'สินค้า บาร์โค้ด สติกเกอร์', icon: 'bi-tags', roles: R_ALL4, body: `
     <h6>เพิ่มสินค้า (ผู้จัดการ)</h6>
     <ol><li>เลือก <b>กลุ่มสินค้า</b> (34 กลุ่มจาก Excel) — ระบบแสดงช่วงราคาตลาด/กำไรเป้า และติ๊ก Lot/S/N ตามกลุ่มให้</li>
-      <li>ตั้ง <b>SKU</b> แบบ <code>หมวด-กลุ่ม-ตัวแปร</code> เช่น <code>URO-FOL-SI-16</code> · ชื่อเต็ม + ชื่อย่อ (บิล 80 มม.)</li>
+      <li><b>SKU ระบบสร้างให้อัตโนมัติ</b>: เลือกกลุ่มแล้วได้ <code>กลุ่ม-001</code> หรือใส่ไซส์/เบอร์แล้วได้ เช่น <code>URO-FOL-16</code> · ใต้ช่องแสดง SKU ที่มีในกลุ่มเดียวกัน · แก้เองได้ (ปุ่ม <i class="bi bi-magic"></i> = สร้างใหม่) · เว้นว่างก็ได้</li>
+      <li>ชื่อเต็ม + ชื่อย่อ (บิล 80 มม.)</li>
+      <li><b>ภาษี</b>: ร้านยังไม่จด VAT ค่าเริ่มต้นเป็น "ไม่อยู่ในระบบ VAT" · เมื่อจด VAT แล้วเปลี่ยนทั้งหมดในคลิกเดียวที่ ตั้งค่า → ระบบ</li>
       <li>หน่วยนับฐาน, ราคาขาย, ราคาต่ำสุด, เลข อย., รับประกัน, จุดสั่งซื้อ, ที่เก็บ</li>
       <li>ยิงบาร์โค้ดผู้ผลิตในช่องบาร์โค้ด → บันทึก</li></ol>
     <h6>หลังบันทึก (เปิดสินค้าอีกครั้ง)</h6>
