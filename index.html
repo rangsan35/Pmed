@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <title>P care — ระบบร้านอุปกรณ์การแพทย์</title>
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
-  <script>window.PMED_MODE = "pages"; window.PMED_API_URL = "https://script.google.com/macros/s/AKfycbxw2_PsYhCsecc5nwoQ5boKDqWY9mCzoT_38ExbKOf6GNUJvTbGjfNQcnYJyAttJAqP/exec";</script>
+  <script>window.PMED_MODE = "pages"; window.PMED_API_URL = "https://script.google.com/macros/s/AKfycbwcEF3GzOHgjczKJerUhY0DWCa4jqLmJPmNcveNXBQefDAaPDzYdIF9KU2CsM8QXvM/exec";</script>
 
   <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
   <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" rel="stylesheet">
@@ -95,7 +95,7 @@
     setTimeout(function () { window.__bootErr('ระบบไม่ตอบสนองภายใน 30 วินาที — ลองโหลดหน้าใหม่ ถ้ายังเป็นอยู่ ให้ตรวจไฟล์ตามด้านล่าง'); }, 30000);
   </script>
 </head>
-<body data-version="0.1.0 · build 10/12/2569 18:29" data-app-url="https://script.google.com/macros/s/AKfycbxw2_PsYhCsecc5nwoQ5boKDqWY9mCzoT_38ExbKOf6GNUJvTbGjfNQcnYJyAttJAqP/exec">
+<body data-version="0.1.0 · build 10/12/2569 19:57" data-app-url="https://script.google.com/macros/s/AKfycbwcEF3GzOHgjczKJerUhY0DWCa4jqLmJPmNcveNXBQefDAaPDzYdIF9KU2CsM8QXvM/exec">
   <div id="app"><div class="d-flex justify-content-center align-items-center vh-100"><div class="spinner-border text-success"></div></div></div>
   <div id="toasts" class="toast-container position-fixed top-0 end-0 p-3"></div>
   <div id="printArea"></div>
@@ -481,6 +481,7 @@ var Catalog = {
   index: function (d) {
     Catalog.data = d; Catalog.byId = {}; Catalog.byBarcode = {}; Catalog.bySku = {}; Catalog.groups = {};
     Catalog.customers = {}; Catalog.suppliers = {};
+    d.products = d.products.filter(function (p) { return p && p.product_id; });   // กันแถวว่างจากชีต
     d.products.forEach(function (p) { Catalog.byId[p.product_id] = p; Catalog.bySku[String(p.sku).toUpperCase()] = p; });
     d.barcodes.forEach(function (b) { Catalog.byBarcode[b.barcode] = b; });
     d.groups.forEach(function (g) { Catalog.groups[g.group_id] = g; });
@@ -663,12 +664,30 @@ function loadScript(src) {
 }
 
 /** แถบรับรหัส (ช่องยิง + ปุ่มกล้อง + ปุ่มค้นหา) — ใช้ร่วมทุกหน้า */
-function scanBar(id, placeholder) {
-  return html`<div class="input-group mb-2">
+/** โหมดของแถบรับรหัสแต่ละหน้า: scan = ยิงบาร์โค้ด, manual = กรอกเอง (จำแยกต่อหน้าในเครื่องนี้) */
+function scanMode(id) { try { return localStorage.getItem('pm_mode_' + id) === 'manual' ? 'manual' : 'scan'; } catch (e) { return 'scan'; } }
+
+/** แถบรับรหัส (โหมดยิงบาร์โค้ด / กรอกเอง) — ใช้ร่วมทุกหน้า · opt.plain = ไม่มีโหมดกรอกเอง (เช่น ช่องผูกบาร์โค้ด) */
+function scanBar(id, placeholder, opt) {
+  opt = opt || {};
+  var manual = !opt.plain && scanMode(id) === 'manual';
+  var scanRow = html`<div class="input-group mb-2">
     <span class="input-group-text"><i class="bi bi-upc-scan"></i></span>
-    <input id="${id}" class="form-control scan-input" placeholder="${placeholder || 'ยิงบาร์โค้ด / พิมพ์รหัส แล้วกด Enter (5*รหัส = 5 ชิ้น)'}" autocomplete="off" autofocus>
+    <input id="${id}" class="form-control scan-input" placeholder="${placeholder || 'ยิงบาร์โค้ด / พิมพ์รหัส แล้วกด Enter (5*รหัส = 5 ชิ้น)'}" autocomplete="off" ${manual ? '' : 'autofocus'}>
     <button class="btn btn-outline-secondary" id="${id}Cam" title="สแกนด้วยกล้อง"><i class="bi bi-camera"></i></button>
     <button class="btn btn-outline-secondary" id="${id}Find" title="ค้นหาสินค้า (F2)"><i class="bi bi-search"></i></button></div>`;
+  if (opt.plain) return scanRow;
+  return html`<div class="btn-group btn-group-sm w-100 mb-2" role="group">
+      <input type="radio" class="btn-check" name="${id}Mode" id="${id}ModeScan" value="scan" ${manual ? '' : 'checked'}>
+      <label class="btn btn-outline-primary" for="${id}ModeScan"><i class="bi bi-upc-scan"></i> ยิงบาร์โค้ด</label>
+      <input type="radio" class="btn-check" name="${id}Mode" id="${id}ModeManual" value="manual" ${manual ? 'checked' : ''}>
+      <label class="btn btn-outline-primary" for="${id}ModeManual"><i class="bi bi-pencil-square"></i> กรอกเอง</label></div>
+    <div id="${id}ScanBox" class="${manual ? 'd-none' : ''}">${scanRow}</div>
+    <div id="${id}ManualBox" class="${manual ? '' : 'd-none'}">
+      <div class="input-group mb-1"><span class="input-group-text"><i class="bi bi-search"></i></span>
+        <input class="form-control" id="${id}Q" placeholder="พิมพ์ชื่อ / SKU / ยี่ห้อ แล้วแตะสินค้าเพื่อเพิ่ม" autocomplete="off" ${manual ? 'autofocus' : ''}>
+        <button class="btn btn-outline-success text-nowrap d-none" type="button" id="${id}New"><i class="bi bi-plus-lg"></i> สินค้าใหม่</button></div>
+      <div class="list-group mb-2" id="${id}QList"></div></div>`;
 }
 /** ผูกแถบรับรหัสกับฟังก์ชันจัดการ: onHit({product, barcode, unit, factor, bprice}, qty) */
 function wireScanBar(id, onHit, opt) {
@@ -689,6 +708,51 @@ function wireScanBar(id, onHit, opt) {
     pickProduct('').then(function (p) { if (p) onHit({ product: p, barcode: '', unit: p.base_unit, factor: 1 }, 1); input.focus(); });
   };
   App.keyHandler = function (e) { if (e.key === 'F2') { e.preventDefault(); $('#' + id + 'Find').click(); } };
+
+  // ── โหมดกรอกเอง: พิมพ์ค้นหา → แตะเพื่อเพิ่ม (ไม่ต้องมีบาร์โค้ด) ──
+  var q = $('#' + id + 'Q');
+  if (q) {
+    var setMode = function (mode) {
+      try { localStorage.setItem('pm_mode_' + id, mode); } catch (e) { /* ignore */ }
+      $('#' + id + 'ScanBox').classList.toggle('d-none', mode === 'manual');
+      $('#' + id + 'ManualBox').classList.toggle('d-none', mode !== 'manual');
+      (mode === 'manual' ? q : input).focus();
+    };
+    $$('[name="' + id + 'Mode"]').forEach(function (r) { r.onchange = function () { setMode(this.value); }; });
+    var list = $('#' + id + 'QList');
+    var draw = function () {
+      var term = q.value.trim();
+      var found = term ? Catalog.search(term, { activeOnly: true, limit: 12 }) : [];
+      var hasBc = {};
+      Catalog.data.barcodes.forEach(function (b) { hasBc[b.product_id] = true; });
+      render(list, html`${found.map(function (p) {
+        return html`<button type="button" class="list-group-item list-group-item-action d-flex justify-content-between align-items-center" data-add="${p.product_id}">
+          <span><b>${p.name}</b><br><small class="text-muted">${p.sku} · คงเหลือ ${qtyFmt(p.qty_on_hand)} ${p.base_unit}${hasBc[p.product_id] ? '' : ' · ยังไม่มีบาร์โค้ด'}</small></span>
+          <i class="bi bi-plus-circle fs-4 text-success"></i></button>`; })}
+        ${term && !found.length ? html`<div class="list-group-item text-muted">ไม่พบ "${term}"${opt.allowNew && App.isMgr() ? ' — กด "สินค้าใหม่" เพื่อสร้าง' : ''}</div>` : ''}`);
+    };
+    q.oninput = debounce(draw, 150);
+    q.addEventListener('keydown', function (e) {   // Enter = เลือกรายการแรก
+      if (e.key !== 'Enter') return;
+      e.preventDefault();
+      var first = $('[data-add]', list); if (first) first.click();
+    });
+    list.onclick = function (e) {
+      var b = e.target.closest('[data-add]'); if (!b) return;
+      var p = Catalog.byId[b.dataset.add];
+      onHit({ product: p, barcode: '', unit: p.base_unit, factor: 1 }, 1);
+      q.value = ''; draw(); q.focus();
+    };
+    var nb = $('#' + id + 'New');
+    if (opt.allowNew && App.isMgr()) {
+      nb.classList.remove('d-none');
+      nb.onclick = function () {
+        editProduct(null).then(function (pid) {
+          if (pid && Catalog.byId[pid]) onHit({ product: Catalog.byId[pid], barcode: '', unit: Catalog.byId[pid].base_unit, factor: 1 }, 1);
+        });
+      };
+    }
+  }
   return handle;
 }
 document.addEventListener('keydown', function (e) { if (App.keyHandler) App.keyHandler(e); });
@@ -1646,6 +1710,36 @@ window.__loaded = (window.__loaded || []).concat('js_Sell');   // ใช้ต�
 'use strict';
 /* ═══════════════ js_Stock — รับสินค้า, สต็อก, หมดอายุ, ปรับยอด, ตรวจนับ ═══════════════ */
 
+function barcodesOf(pid) {
+  return Catalog.data.barcodes.filter(function (b) { return b.product_id === pid; }).map(function (b) { return b.barcode; });
+}
+
+/** ผูกบาร์โค้ดกับสินค้า (ยิง / สแกนกล้อง / พิมพ์) — ใช้เพิ่มบาร์โค้ดให้สินค้าที่รับเข้าแบบกรอกเอง */
+function bindBarcodeDialog(pid, after) {
+  var p = Catalog.byId[pid];
+  var m = openModal({ title: 'ผูกบาร์โค้ด: ' + p.name, size: 'modal-md', body: html`
+    <p class="small text-muted mb-2">บาร์โค้ดที่มี: ${barcodesOf(pid).join(', ') || 'ยังไม่มี'}</p>
+    ${scanBar('bbScan', 'ยิง/สแกน/พิมพ์บาร์โค้ดบนกล่องสินค้า แล้วกด Enter', { plain: true })}
+    <div class="row g-2"><div class="col-7"><label class="form-label small mb-0">หน่วยของบาร์โค้ดนี้</label><input class="form-control form-control-sm" id="bbUnit" value="${p.base_unit}"></div>
+      <div class="col-5"><label class="form-label small mb-0">จำนวน${p.base_unit}ต่อหน่วย</label><input class="form-control form-control-sm" id="bbFactor" type="number" step="any" value="1"></div></div>
+    <p class="small text-muted mt-2 mb-0">บาร์โค้ดชิ้นเดี่ยวใช้ 1 · บาร์โค้ดแพ็ค/ลัง ใส่จำนวนในแพ็ค เช่น 10</p>
+    <div id="bbMsg" class="small mt-2"></div>` });
+  var save = function (code) {
+    code = String(code || '').trim(); if (!code) return false;
+    var ex = Catalog.byBarcode[code];
+    if (ex && ex.product_id !== pid) { beep(false); $('#bbMsg', m.el).className = 'small mt-2 text-danger'; $('#bbMsg', m.el).textContent = 'บาร์โค้ด ' + code + ' ใช้กับ "' + Catalog.pname(ex.product_id) + '" แล้ว'; return false; }
+    var factor = Number($('#bbFactor', m.el).value) || 1;
+    api('saveBarcode', { barcode: code, product_id: pid, unit: $('#bbUnit', m.el).value || p.base_unit, factor: factor, is_primary: !barcodesOf(pid).length })
+      .then(Catalog.refresh).then(function () { toast('ผูกบาร์โค้ด ' + code + ' แล้ว'); m.close(); if (after) after(); }).catch(errToast);
+    return true;
+  };
+  // ใช้ช่องยิงเดียวกับหน้าอื่น แต่รหัสที่ยิงเข้ามาคือบาร์โค้ดที่จะผูก (ไม่ใช่ค้นหาสินค้า)
+  Scanner.bindInput($('#bbScan', m.el), function (code) { save(code); });
+  $('#bbScanCam', m.el).onclick = function () { Scanner.open(function (code) { return save(code); }, { title: 'สแกนบาร์โค้ดที่จะผูก' }); };
+  $('#bbScanFind', m.el).classList.add('d-none');
+  setTimeout(function () { var i = $('#bbScan', m.el); if (i) i.focus(); }, 200);
+}
+
 /** ยิงบาร์โค้ดที่ยังไม่รู้จัก: ผูกกับสินค้าเดิม หรือสร้างสินค้าใหม่ */
 function unknownBarcode(code, onDone) {
   beep(false);
@@ -1674,7 +1768,7 @@ function unknownBarcode(code, onDone) {
 var Recv = {
   st: null,
   key: function () { return 'pm_recv_' + App.user.user_id; },
-  blank: function () { return { supplier_id: '', supplier_invoice_no: '', supplier_invoice_date: isoDate(), purchase_type: 'CREDIT', pay_method: 'TRANSFER', discount: 0, vat_amount: '', note: '', evidence_type: 'RECEIPT', evidence_url: '', lines: [], seq: 1 }; },
+  blank: function () { return { supplier_id: '', supplier_invoice_no: '', supplier_invoice_date: isoDate(), purchase_type: 'CREDIT', pay_method: 'TRANSFER', discount: 0, vat_amount: '', note: '', evidence_type: 'RECEIPT', evidence_url: '', lines: [], seq: 1, mode: (Recv.st && Recv.st.mode) || 'scan' }; },
   load: function () { try { Recv.st = JSON.parse(localStorage.getItem(Recv.key()) || 'null'); } catch (e) { Recv.st = null; } if (!Recv.st) Recv.st = Recv.blank(); },
   save: function () { try { localStorage.setItem(Recv.key(), JSON.stringify(Recv.st)); } catch (e) {} },
   add: function (hit, qty) {
@@ -1712,7 +1806,10 @@ var Recv = {
     render($('#rvLines'), Recv.st.lines.length ? html`${Recv.st.lines.map(function (l) {
       var p = Catalog.byId[l.product_id] || { name: l.product_id };
       return html`<div class="border rounded p-2 mb-2 bg-white" data-k="${l.k}">
-        <div class="d-flex justify-content-between"><b>${p.name}</b><button class="btn btn-sm btn-outline-danger" data-act="del"><i class="bi bi-x"></i></button></div>
+        <div class="d-flex justify-content-between align-items-start gap-1"><div><b>${p.name}</b>
+          <div class="small text-muted">${p.sku || ''} · ${barcodesOf(l.product_id).length ? 'บาร์โค้ด ' + barcodesOf(l.product_id).join(', ') : 'ยังไม่มีบาร์โค้ด'}</div></div>
+          <div class="d-flex gap-1"><button class="btn btn-sm btn-outline-primary text-nowrap" data-act="bc" title="ผูกบาร์โค้ดกับสินค้านี้"><i class="bi bi-upc"></i> + บาร์โค้ด</button>
+          <button class="btn btn-sm btn-outline-danger" data-act="del"><i class="bi bi-x"></i></button></div></div>
         <div class="row g-1 mt-1">
           <div class="col-4 col-md-2"><label class="small text-muted">จำนวน (${l.unit})</label><input class="form-control form-control-sm" type="number" inputmode="decimal" step="any" data-f="qty" value="${l.qty}"></div>
           <div class="col-4 col-md-2"><label class="small text-muted">${Recv.st.supplier_vat !== false ? "ทุน/หน่วย (ก่อน VAT)" : "ทุน/หน่วย (ตามบิล)"}</label><input class="form-control form-control-sm" type="number" inputmode="decimal" step="any" data-f="unit_cost" value="${l.unit_cost}"></div>
@@ -1744,7 +1841,10 @@ App.page('receive', { title: 'รับสินค้าเข้า', short: '
         <div class="col-6 col-md-3"><label class="form-label small mb-0">เลขที่ใบกำกับ/ใบส่งของ</label><input class="form-control" id="rvInv" value="${s.supplier_invoice_no}"></div>
         <div class="col-6 col-md-3"><label class="form-label small mb-0">วันที่ใบกำกับ</label><input type="date" class="form-control" id="rvInvDate" value="${s.supplier_invoice_date}"></div>
       </div></div>
-      <div class="card p-2">${scanBar('rvScan')}<div id="rvLines"></div></div></div>
+      <div class="card p-2">
+        ${scanBar('rvScan')}
+        <p class="small text-muted mb-2">โหมดกรอกเอง: ไม่ต้องมีบาร์โค้ด — ผูกบาร์โค้ดทีหลังด้วยปุ่ม "+ บาร์โค้ด" ในแต่ละรายการ หรือที่หน้าสินค้า</p>
+        <div id="rvLines"></div></div></div>
       <div class="col-lg-4"><div class="card p-3">
         <div class="btn-group w-100 mb-2"><input type="radio" class="btn-check" name="rvType" id="rvCredit" value="CREDIT" ${s.purchase_type === 'CREDIT' ? 'checked' : ''}><label class="btn btn-outline-warning" for="rvCredit">ซื้อเชื่อ</label>
           <input type="radio" class="btn-check" name="rvType" id="rvCash" value="CASH" ${s.purchase_type === 'CASH' ? 'checked' : ''}><label class="btn btn-outline-success" for="rvCash">ซื้อเงินสด</label></div>
@@ -1757,7 +1857,7 @@ App.page('receive', { title: 'รับสินค้าเข้า', short: '
         <button class="btn btn-brand w-100 mb-2" id="rvSave"><i class="bi bi-check2-circle"></i> บันทึกรับสินค้า</button>
         <button class="btn btn-outline-danger btn-sm w-100" id="rvClear">ล้างร่าง</button>
         <p class="small text-muted mt-2 mb-0">ร่างถูกเก็บในเครื่องนี้อัตโนมัติ ปิดหน้าแล้วกลับมาทำต่อได้</p></div></div></div>`);
-    wireScanBar('rvScan', Recv.add, { continuous: true, onUnknown: function (code, qty) { unknownBarcode(code, function (hit) { if (hit) Recv.add(hit, qty); }); } });
+    wireScanBar('rvScan', Recv.add, { continuous: true, allowNew: true, onUnknown: function (code, qty) { unknownBarcode(code, function (hit) { if (hit) Recv.add(hit, qty); }); } });
     $('#rvSup').onclick = function () { pickParty('supplier').then(function (x) { if (x) { Recv.st.supplier_id = x.supplier_id; Recv.save(); Recv.draw(); } }); };
     $('#rvInv').onchange = function () { Recv.st.supplier_invoice_no = this.value; Recv.save(); };
     $('#rvInvDate').onchange = function () { Recv.st.supplier_invoice_date = this.value; Recv.save(); };
@@ -1774,8 +1874,10 @@ App.page('receive', { title: 'รับสินค้าเข้า', short: '
       l[f] = e.target.value; Recv.save(); if (f === 'qty' || f === 'unit_cost') Recv.draw();
     });
     $('#rvLines').addEventListener('click', function (e) {
-      var a = e.target.closest('[data-act=del]'), box = e.target.closest('[data-k]'); if (!a || !box) return;
-      Recv.st.lines = Recv.st.lines.filter(function (x) { return String(x.k) !== box.dataset.k; }); Recv.save(); Recv.draw();
+      var a = e.target.closest('[data-act]'), box = e.target.closest('[data-k]'); if (!a || !box) return;
+      var line = Recv.st.lines.filter(function (x) { return String(x.k) === box.dataset.k; })[0];
+      if (a.dataset.act === 'del') { Recv.st.lines = Recv.st.lines.filter(function (x) { return x !== line; }); Recv.save(); Recv.draw(); }
+      if (a.dataset.act === 'bc') bindBarcodeDialog(line.product_id, function () { Recv.draw(); });
     });
     $('#rvClear').onclick = function () { confirmBox('ล้างร่างใบรับสินค้า?').then(function (y) { if (y) { Recv.st = Recv.blank(); Recv.save(); App.route(); } }); };
     $('#rvSave').onclick = function () {
@@ -2976,8 +3078,9 @@ var HELP = [
     <ul><li><b>เมนูซ้าย</b> (คอมพิวเตอร์) / <b>แถบล่าง</b> (มือถือ: ขาย · รับเข้า · นับ · สต็อก · เมนู)</li>
       <li>ปุ่ม <i class="bi bi-question-circle"></i> มุมขวาบน = เปิดคู่มือของหน้าที่ใช้อยู่</li>
       <li>ปุ่ม <i class="bi bi-person-circle"></i> = เปลี่ยน PIN, โหลดข้อมูลสินค้าใหม่, ทดสอบสแกนเนอร์, ออกจากระบบ</li></ul>
-    <h6>ช่องยิงบาร์โค้ด (มีในหลายหน้า)</h6>
-    <ul><li><i class="bi bi-upc-scan"></i> ยิงด้วยเครื่องยิง หรือพิมพ์รหัส/SKU แล้วกด <kbd>Enter</kbd></li>
+    <h6>ช่องเพิ่มสินค้า (หน้าขาย รับเข้า นับ ปรับยอด คืนสินค้า ฯลฯ)</h6>
+    <ul><li>เลือกโหมดด้านบนช่อง: <b>ยิงบาร์โค้ด</b> หรือ <b>กรอกเอง</b> (พิมพ์ชื่อ/SKU แล้วแตะสินค้าเพื่อเพิ่ม · <kbd>Enter</kbd> = เลือกรายการแรก) — ระบบจำโหมดของแต่ละหน้าไว้</li>
+      <li><i class="bi bi-upc-scan"></i> ยิงด้วยเครื่องยิง หรือพิมพ์รหัส/SKU แล้วกด <kbd>Enter</kbd></li>
       <li><i class="bi bi-camera"></i> สแกนด้วยกล้องมือถือ · <i class="bi bi-search"></i> ค้นหาด้วยชื่อ (คีย์ลัด <kbd>F2</kbd>)</li>
       <li>พิมพ์ <code>5*</code> ก่อนรหัส เช่น <code>5*8851234567890</code> = จำนวน 5</li></ul>
     <h6>สิทธิ์ตามบทบาท</h6>
@@ -3014,7 +3117,9 @@ var HELP = [
 
   { id: 'receive', title: 'รับสินค้าเข้า', icon: 'bi-box-arrow-in-down', roles: ['OWNER', 'MANAGER', 'STOCK'], body: `
     <ol><li>กด <b>ผู้จำหน่าย</b> เลือกหรือเพิ่มใหม่ → ใส่ <b>เลขที่ใบกำกับ/ใบส่งของ</b> และวันที่</li>
-      <li>ยิงบาร์โค้ดสินค้า (กล้องมือถือยิงต่อเนื่องได้) · บาร์โค้ดแพ็ค/ลังจะคูณจำนวนให้อัตโนมัติ</li>
+      <li>เลือกโหมด: <b>📷 ยิงบาร์โค้ด</b> (กล้องมือถือยิงต่อเนื่องได้ · บาร์โค้ดแพ็ค/ลังคูณจำนวนให้อัตโนมัติ)
+        หรือ <b>✍️ กรอกเอง</b> (พิมพ์ชื่อ/SKU แล้วแตะสินค้าเพื่อเพิ่ม · ผู้จัดการกด "สินค้าใหม่" สร้างได้ทันที — ไม่ต้องมีบาร์โค้ด)</li>
+      <li>สินค้าที่ยังไม่มีบาร์โค้ด: กด <b>+ บาร์โค้ด</b> ในรายการ แล้วยิง/สแกน/พิมพ์บาร์โค้ดบนกล่อง ระบบผูกให้ (ครั้งต่อไปยิงได้เลย)</li>
       <li>ใส่ <b>จำนวน</b> และ <b>ทุนต่อหน่วย</b> (ก่อน VAT) · สินค้า Lot ต้องใส่ <b>Lot + วันหมดอายุ</b> · สินค้า S/N ใส่เลขเครื่องคั่นด้วยเว้นวรรค</li>
       <li>เลือก <b>ซื้อเชื่อ</b> (เข้าเจ้าหนี้) หรือ <b>ซื้อเงินสด</b> (เลือกวิธีจ่าย)</li>
       <li>เลือกประเภทหลักฐาน + กด <b>📷 ถ่ายรูปใบเสร็จ</b> → <b>บันทึกรับสินค้า</b></li></ol>
@@ -3030,7 +3135,7 @@ var HELP = [
       <li>ปุ่ม CSV ดาวน์โหลดไปเปิดใน Excel</li></ul>` },
 
   { id: 'count', title: 'ตรวจนับสต็อก', icon: 'bi-clipboard-check', roles: ['OWNER', 'MANAGER', 'STOCK'], body: `
-    <ol><li>ใส่ขอบเขต เช่น "ชั้น A" → ยิงสินค้า<b>ทีละชิ้น</b> ระบบนับให้ (หรือ <code>12*รหัส</code>) แก้ตัวเลขได้</li>
+    <ol><li>ใส่ขอบเขต เช่น "ชั้น A" → ยิงสินค้า<b>ทีละชิ้น</b> ระบบนับให้ (หรือ <code>12*รหัส</code>) แก้ตัวเลขได้ · สินค้าไม่มีบาร์โค้ด: สลับเป็น <b>กรอกเอง</b> ค้นหาแล้วแตะ แล้วใส่จำนวนที่นับได้</li>
       <li>สินค้า Lot: ต้องเลือก Lot ที่นับ (นับแยก Lot)</li>
       <li>กด <b>ส่งผลนับ</b> → ผู้จัดการเห็นตารางผลต่างในหน้าเดียวกัน → <b>อนุมัติปรับยอด</b> หรือไม่อนุมัติ</li></ol>
     <p class="small text-muted">ผลนับเก็บในเครื่องระหว่างนับ · ระบบเทียบผลต่างกับยอด ณ ตอนอนุมัติ · แนะนำนับจริงทั้งร้านทุกสิ้นปีก่อนยื่นภาษี</p>` },
