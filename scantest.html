@@ -1,0 +1,271 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+  <meta charset="utf-8">
+  <title>ทดสอบสแกนบาร์โค้ด | P care</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+  <script>window.PMED_MODE = "pages"; window.PMED_API_URL = "https://script.google.com/macros/s/AKfycbyVY0h__wzeSsscvqjQ0lV6geCvpyPN_ztsJTPbUaoBPUqGIjkjTdz_9HmME1aOPktq/exec";</script>
+
+<base target="_top">
+<style>
+  :root { --brand:#0f766e; --ok:#15803d; --bad:#b91c1c; --muted:#64748b; }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:system-ui,"Sarabun",sans-serif; background:#f1f5f9; color:#0f172a; }
+  header { background:var(--brand); color:#fff; padding:12px 16px; }
+  header h1 { margin:0; font-size:18px; }
+  header small { opacity:.8; }
+  main { padding:12px; max-width:720px; margin:auto; }
+  .card { background:#fff; border-radius:12px; padding:12px; margin-bottom:12px; box-shadow:0 1px 3px #0001; }
+  .card h2 { font-size:15px; margin:0 0 8px; }
+  #env li { margin:2px 0; font-size:14px; }
+  .ok { color:var(--ok); } .bad { color:var(--bad); } .muted { color:var(--muted); font-size:13px; }
+  .row { display:flex; gap:8px; flex-wrap:wrap; }
+  button { flex:1; min-height:48px; font-size:16px; border:0; border-radius:10px; background:var(--brand); color:#fff; }
+  button.secondary { background:#334155; } button:disabled { opacity:.4; }
+  label { font-size:14px; display:flex; align-items:center; gap:6px; }
+  #viewport { position:relative; width:100%; aspect-ratio:4/3; background:#000; border-radius:10px; overflow:hidden; display:none; margin-top:8px; }
+  #viewport video, #h5q { width:100%; height:100%; object-fit:cover; }
+  #aim { position:absolute; left:10%; right:10%; top:35%; bottom:35%; border:3px solid #22c55e; border-radius:8px; pointer-events:none; }
+  #last { font-size:22px; font-weight:700; margin:8px 0 0; word-break:break-all; min-height:28px; }
+  #log { list-style:none; padding:0; margin:0; max-height:260px; overflow:auto; font-size:14px; }
+  #log li { padding:6px 0; border-bottom:1px solid #e2e8f0; }
+  input[type=text] { width:100%; font-size:18px; padding:10px; border:2px solid #cbd5e1; border-radius:10px; }
+  .flash { animation:flash .4s; } @keyframes flash { from { background:#bbf7d0; } to { background:#fff; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>ทดสอบสแกนบาร์โค้ด (Phase 0)</h1>
+  <small>P care · v0.1.0</small>
+</header>
+<main>
+  <section class="card">
+    <h2>1) ตรวจความพร้อมของเครื่อง</h2>
+    <ul id="env"></ul>
+  </section>
+
+  <section class="card">
+    <h2>2) สแกนด้วยกล้องมือถือ</h2>
+    <div class="row">
+      <button id="btnStart">เปิดกล้อง</button>
+      <button id="btnStop" class="secondary" disabled>ปิดกล้อง</button>
+      <button id="btnTorch" class="secondary" disabled>ไฟฉาย</button>
+    </div>
+    <div class="row" style="margin-top:8px">
+      <label><input type="radio" name="mode" value="continuous" checked> ต่อเนื่อง (รับเข้า/นับสต็อก)</label>
+      <label><input type="radio" name="mode" value="single"> ครั้งเดียว (ขาย)</label>
+    </div>
+    <div id="viewport"><video id="video" playsinline muted></video><div id="h5q"></div><div id="aim"></div></div>
+    <p id="last" aria-live="polite"></p>
+    <p class="muted" id="engine"></p>
+  </section>
+
+  <section class="card">
+    <h2>3) ทดสอบเครื่องยิง USB/Bluetooth หรือคีย์มือ</h2>
+    <input type="text" id="wedge" placeholder="คลิกที่นี่แล้วยิงบาร์โค้ด หรือพิมพ์รหัส + Enter" autocomplete="off" inputmode="text">
+    <p class="muted">ระบบแยก "เครื่องยิง" กับ "คนพิมพ์" จากความเร็วระหว่างตัวอักษร (เฉลี่ยไม่เกิน 30 ms = เครื่องยิง)</p>
+  </section>
+
+  <section class="card">
+    <h2>ผลการสแกน</h2>
+    <ul id="log"></ul>
+  </section>
+</main>
+
+<script>
+(function () {
+  'use strict';
+  var FORMATS = ['ean_13', 'ean_8', 'upc_a', 'upc_e', 'code_128', 'code_39', 'itf', 'qr_code', 'data_matrix'];
+  var DEDUPE_MS = 1500;
+  // ใช้เฉพาะเมื่อเบราว์เซอร์ไม่มี BarcodeDetector (เช่น iPhone) — Android Chrome ไม่ต้องโหลด
+  var FALLBACK_LIB = 'https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js';
+
+  var $ = function (id) { return document.getElementById(id); };
+  var stream = null, detector = null, h5q = null, running = false, lastCode = '', lastAt = 0, torchOn = false;
+
+  // ---------- 1) environment ----------
+  function envItem(ok, text) {
+    var li = document.createElement('li');
+    li.className = ok ? 'ok' : 'bad';
+    li.textContent = (ok ? '✔ ' : '✘ ') + text;   // textContent เสมอ (กัน XSS)
+    $('env').appendChild(li);
+  }
+  function checkEnv() {
+    envItem(window.isSecureContext, 'HTTPS / Secure context');
+    envItem(!!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia), 'รองรับการเปิดกล้อง (getUserMedia)');
+    envItem('BarcodeDetector' in window, 'BarcodeDetector ในตัวเบราว์เซอร์' + ('BarcodeDetector' in window ? '' : ' (จะใช้ไลบรารีสำรอง)'));
+    envItem(true, 'ทำงานใน iframe: ' + (window.self !== window.top ? 'ใช่ (Apps Script)' : 'ไม่ใช่'));
+    envItem(!!navigator.vibrate, 'สั่นเครื่องได้');
+    var ua = document.createElement('li'); ua.className = 'muted'; ua.textContent = navigator.userAgent; $('env').appendChild(ua);
+    if ('BarcodeDetector' in window && BarcodeDetector.getSupportedFormats) {
+      BarcodeDetector.getSupportedFormats().then(function (f) {
+        var li = document.createElement('li'); li.className = 'muted';
+        li.textContent = 'รูปแบบที่อ่านได้: ' + f.join(', ');
+        $('env').appendChild(li);
+      });
+    }
+  }
+
+  // ---------- feedback ----------
+  var audioCtx = null;
+  function beep(ok) {
+    try {
+      audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
+      var o = audioCtx.createOscillator(), g = audioCtx.createGain();
+      o.frequency.value = ok ? 1800 : 300; g.gain.value = 0.15;
+      o.connect(g); g.connect(audioCtx.destination);
+      o.start(); o.stop(audioCtx.currentTime + (ok ? 0.08 : 0.3));
+    } catch (e) { /* ไม่มีเสียงก็ไม่เป็นไร */ }
+    if (navigator.vibrate) navigator.vibrate(ok ? 80 : [80, 60, 80]);
+  }
+
+  /** จุดเดียวที่ทุกช่องทางส่งรหัสเข้ามา — ในระบบจริงจะค้นสินค้าแล้วเพิ่มลงตะกร้า */
+  function onCodeScanned(code, source, format, ms) {
+    code = String(code).trim();
+    if (!code || code.length > 64) return;
+    var now = Date.now();
+    if (code === lastCode && now - lastAt < DEDUPE_MS) return;
+    lastCode = code; lastAt = now;
+    beep(true);
+    $('last').textContent = code;
+    var li = document.createElement('li');
+    li.className = 'flash';
+    li.textContent = new Date().toLocaleTimeString('th-TH') + ' · ' + code + ' · ' + source +
+      (format ? ' · ' + format : '') + (ms != null ? ' · ' + ms + ' ms' : '') +
+      (/^\d{13}$/.test(code) ? (ean13Valid(code) ? ' · check digit ✔' : ' · check digit ✘') : '');
+    $('log').insertBefore(li, $('log').firstChild);
+    if (document.querySelector('input[name=mode]:checked').value === 'single') stopCamera();
+  }
+
+  function ean13Valid(c) {
+    var s = 0;
+    for (var i = 0; i < 12; i++) s += (+c[i]) * (i % 2 ? 3 : 1);
+    return (10 - (s % 10)) % 10 === +c[12];
+  }
+
+  // ---------- 2) camera ----------
+  function setRunning(r) {
+    running = r;
+    $('btnStart').disabled = r; $('btnStop').disabled = !r;
+    $('viewport').style.display = r ? 'block' : 'none';
+  }
+
+  function startCamera() {
+    if ('BarcodeDetector' in window) return startNative();
+    return startFallback();
+  }
+
+  function startNative() {
+    $('engine').textContent = 'ใช้ BarcodeDetector (native)';
+    $('video').style.display = 'block'; $('h5q').style.display = 'none';
+    var supported = BarcodeDetector.getSupportedFormats ? BarcodeDetector.getSupportedFormats() : Promise.resolve(FORMATS);
+    supported.then(function (sf) {
+      detector = new BarcodeDetector({ formats: FORMATS.filter(function (f) { return sf.indexOf(f) >= 0; }) });
+      return navigator.mediaDevices.getUserMedia({
+        audio: false,
+        video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 }, focusMode: 'continuous' },
+      });
+    }).then(function (s) {
+      stream = s;
+      var v = $('video'); v.srcObject = s;
+      return v.play();
+    }).then(function () {
+      setRunning(true);
+      var track = stream.getVideoTracks()[0];
+      var caps = track.getCapabilities ? track.getCapabilities() : {};
+      $('btnTorch').disabled = !caps.torch;
+      loop();
+    }).catch(cameraError);
+  }
+
+  function loop() {
+    if (!running || !detector) return;
+    var t0 = performance.now();
+    detector.detect($('video')).then(function (codes) {
+      if (codes.length) onCodeScanned(codes[0].rawValue, 'กล้อง', codes[0].format, Math.round(performance.now() - t0));
+    }).catch(function () { /* frame ยังไม่พร้อม */ })
+      .then(function () { if (running) setTimeout(loop, 120); });
+  }
+
+  function startFallback() {
+    $('engine').textContent = 'กำลังโหลดไลบรารีสำรอง html5-qrcode…';
+    loadScript(FALLBACK_LIB).then(function () {
+      $('engine').textContent = 'ใช้ html5-qrcode (สำรอง)';
+      $('video').style.display = 'none'; $('h5q').style.display = 'block';
+      h5q = new Html5Qrcode('h5q');
+      return h5q.start({ facingMode: 'environment' }, { fps: 10, qrbox: { width: 280, height: 140 } },
+        function (text, result) {
+          var fmt = result && result.result && result.result.format ? result.result.format.formatName : '';
+          onCodeScanned(text, 'กล้อง', fmt, null);
+        }, function () {});
+    }).then(function () { setRunning(true); }).catch(cameraError);
+  }
+
+  function loadScript(src) {
+    return new Promise(function (resolve, reject) {
+      if (window.Html5Qrcode) return resolve();
+      var s = document.createElement('script');
+      s.src = src; s.crossOrigin = 'anonymous';
+      s.onload = resolve; s.onerror = function () { reject(new Error('โหลดไลบรารีไม่ได้')); };
+      document.head.appendChild(s);
+    });
+  }
+
+  function stopCamera() {
+    running = false;
+    if (stream) { stream.getTracks().forEach(function (t) { t.stop(); }); stream = null; }
+    if (h5q) { h5q.stop().catch(function () {}); h5q = null; }
+    torchOn = false; $('btnTorch').disabled = true;
+    setRunning(false);
+  }
+
+  function toggleTorch() {
+    if (!stream) return;
+    torchOn = !torchOn;
+    stream.getVideoTracks()[0].applyConstraints({ advanced: [{ torch: torchOn }] })
+      .catch(function () { torchOn = false; });
+  }
+
+  function cameraError(err) {
+    stopCamera();
+    beep(false);
+    var msg = (err && err.name) ? err.name + ': ' + err.message : String(err);
+    var hint = '';
+    if (err && err.name === 'NotAllowedError') {
+      hint = ' — ถูกปฏิเสธสิทธิ์กล้อง: ตรวจ Chrome > การตั้งค่าเว็บไซต์ > กล้อง ถ้าอนุญาตแล้วยังไม่ได้ แปลว่า iframe ของ Apps Script บล็อกกล้อง → ต้องใช้แบบ 2.2 (แยกโฮสต์หน้าเว็บ)';
+    } else if (err && err.name === 'NotFoundError') {
+      hint = ' — ไม่พบกล้อง';
+    } else if (err && err.name === 'NotReadableError') {
+      hint = ' — กล้องถูกแอปอื่นใช้อยู่';
+    }
+    $('engine').textContent = '';
+    var p = document.createElement('span'); p.className = 'bad'; p.textContent = 'เปิดกล้องไม่ได้: ' + msg + hint;
+    $('engine').appendChild(p);
+  }
+
+  // ---------- 3) keyboard wedge ----------
+  var keyTimes = [];
+  $('wedge').addEventListener('keydown', function (e) {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      var gaps = [];
+      for (var i = 1; i < keyTimes.length; i++) gaps.push(keyTimes[i] - keyTimes[i - 1]);
+      var avg = gaps.length ? gaps.reduce(function (a, b) { return a + b; }, 0) / gaps.length : 999;
+      var src = (keyTimes.length >= 4 && avg <= 30) ? 'เครื่องยิง' : 'คีย์มือ';
+      lastCode = ''; // ให้ยิงรหัสเดิมซ้ำได้ (เช่น ยิงสินค้าเดียวกัน 3 ชิ้น)
+      onCodeScanned(this.value, src + ' (เฉลี่ย ' + Math.round(avg) + ' ms/ตัว)', null, null);
+      this.value = ''; keyTimes = [];
+    } else if (e.key.length === 1) {
+      keyTimes.push(performance.now());
+    }
+  });
+
+  $('btnStart').addEventListener('click', startCamera);
+  $('btnStop').addEventListener('click', stopCamera);
+  $('btnTorch').addEventListener('click', toggleTorch);
+  document.addEventListener('visibilitychange', function () { if (document.hidden && running) stopCamera(); });
+  checkEnv();
+})();
+</script>
+</body>
+</html>
