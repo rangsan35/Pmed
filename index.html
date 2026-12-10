@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <title>P care — ระบบร้านอุปกรณ์การแพทย์</title>
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
-  <script>window.PMED_MODE = "pages"; window.PMED_API_URL = "https://script.google.com/macros/s/AKfycbwcEF3GzOHgjczKJerUhY0DWCa4jqLmJPmNcveNXBQefDAaPDzYdIF9KU2CsM8QXvM/exec";</script>
+  <script>window.PMED_MODE = "pages"; window.PMED_API_URL = "https://script.google.com/macros/s/AKfycbxBx9XjOA_LFTg5r5co11baYUtEyfiPv11J8WXV8Rcpg4OUhdTYwl2yGtlON1k7hnJf/exec";</script>
 
   <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
   <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" rel="stylesheet">
@@ -95,7 +95,7 @@
     setTimeout(function () { window.__bootErr('ระบบไม่ตอบสนองภายใน 30 วินาที — ลองโหลดหน้าใหม่ ถ้ายังเป็นอยู่ ให้ตรวจไฟล์ตามด้านล่าง'); }, 30000);
   </script>
 </head>
-<body data-version="0.1.0 · build 10/12/2569 19:57" data-app-url="https://script.google.com/macros/s/AKfycbwcEF3GzOHgjczKJerUhY0DWCa4jqLmJPmNcveNXBQefDAaPDzYdIF9KU2CsM8QXvM/exec">
+<body data-version="0.1.0 · build 10/12/2569 20:34" data-app-url="https://script.google.com/macros/s/AKfycbxBx9XjOA_LFTg5r5co11baYUtEyfiPv11J8WXV8Rcpg4OUhdTYwl2yGtlON1k7hnJf/exec">
   <div id="app"><div class="d-flex justify-content-center align-items-center vh-100"><div class="spinner-border text-success"></div></div></div>
   <div id="toasts" class="toast-container position-fixed top-0 end-0 p-3"></div>
   <div id="printArea"></div>
@@ -305,6 +305,9 @@ var App = {
     // หน้าเว็บ Apps Script อยู่ใน iframe: ลิงก์ภายใน (#/...) ต้องเปลี่ยนหน้าภายในแอปเท่านั้น
     // ห้ามปล่อยให้เบราว์เซอร์นำทางเอง (ถ้านำทางที่หน้าต่างบนจะได้หน้าว่าง)
     document.addEventListener('click', function (e) {
+      // ลิงก์ปุ่มที่ไม่มี href (class="clickable") ต้องไม่ทำให้เบราว์เซอร์นำทาง
+      var bare = e.target.closest && e.target.closest('a:not([href])');
+      if (bare) e.preventDefault();
       var a = e.target.closest && e.target.closest('a[href^="#/"]');
       if (!a || e.ctrlKey || e.metaKey) return;
       e.preventDefault();
@@ -495,6 +498,18 @@ var Catalog = {
     if (b && Catalog.byId[b.product_id]) return { product: Catalog.byId[b.product_id], barcode: b.barcode, unit: b.unit, factor: b.factor || 1, bprice: b.sell_price };
     var p = Catalog.bySku[code.toUpperCase()];
     if (p) return { product: p, barcode: '', unit: p.base_unit, factor: 1, bprice: null };
+    // บาร์โค้ด GS1 (DataMatrix / GS1-128) บนเวชภัณฑ์: มีรหัสสินค้า (GTIN) + Lot + วันหมดอายุในตัว
+    var g = parseGS1(code);
+    if (g && g.gtin) {
+      var keys = [g.gtin, g.gtin.replace(/^0/, ''), g.gtin.replace(/^00/, '')];
+      for (var i = 0; i < keys.length; i++) {
+        var bb = Catalog.byBarcode[keys[i]];
+        if (bb && Catalog.byId[bb.product_id]) {
+          return { product: Catalog.byId[bb.product_id], barcode: bb.barcode, unit: bb.unit, factor: bb.factor || 1, bprice: bb.sell_price,
+            lot: g.lot || '', exp: g.exp || '', serial: g.serial || '' };
+        }
+      }
+    }
     return null;
   },
   search: function (q, opts) {
@@ -516,6 +531,61 @@ var Catalog = {
   },
   pname: function (id) { var p = Catalog.byId[id]; return p ? (p.short_name || p.name) : id; },
 };
+
+/**
+ * อ่านบาร์โค้ด GS1 (เช่น DataMatrix บนสายสวน/ชุดทำแผล): (01) GTIN 14 หลัก, (17) วันหมดอายุ YYMMDD,
+ * (10) Lot, (21) S/N, (11) วันผลิต — รองรับทั้งแบบมีวงเล็บ และแบบดิบที่คั่นด้วยอักขระ GS (\x1D)
+ * คืน { gtin, exp: 'yyyy-mm-dd', lot, serial } หรือ null ถ้าไม่ใช่ GS1
+ */
+function parseGS1(raw) {
+  var s = String(raw || '').trim().replace(/^\][A-Za-z]\d/, '');   // ตัด symbology id เช่น ]d2 ]C1
+  var out = {};
+  if (/^\(\d{2}\)/.test(s)) {
+    var re = /\((\d{2,4})\)([^(]*)/g, m;
+    while ((m = re.exec(s))) out[m[1]] = m[2].trim();
+  } else {
+    var GS = '\x1D';
+    if (!/^(01|02)\d{14}/.test(s)) return null;
+    var FIXED = { '00': 18, '01': 14, '02': 14, '11': 6, '13': 6, '15': 6, '16': 6, '17': 6 };
+    var i = 0, guard = 0;
+    while (i < s.length && guard++ < 20) {
+      if (s[i] === GS) { i++; continue; }
+      var ai = s.substr(i, 2);
+      if (FIXED[ai]) { out[ai] = s.substr(i + 2, FIXED[ai]); i += 2 + FIXED[ai]; continue; }
+      if (ai === '10' || ai === '21' || ai === '30' || ai === '37') {
+        var rest = s.slice(i + 2), end = rest.indexOf(GS);
+        var val = end >= 0 ? rest.slice(0, end) : rest;
+        // ไม่มี GS คั่น (เครื่องยิงบางรุ่นตัดทิ้ง): ถ้าท้ายค่ามี 17+YYMMDD ให้แยกออก
+        var tail = end < 0 && val.match(/^(.*?)(17\d{6})$/);
+        if (tail && tail[1]) { out[ai] = tail[1]; out['17'] = tail[2].slice(2); break; }
+        out[ai] = val; i += 2 + val.length + (end >= 0 ? 1 : 0); continue;
+      }
+      break;
+    }
+  }
+  var gtin = out['01'] || out['02'];
+  if (!gtin || !/^\d{14}$/.test(gtin)) return null;
+  var exp = '';
+  if (/^\d{6}$/.test(out['17'] || '')) {
+    var y = 2000 + Number(out['17'].slice(0, 2)), mo = Number(out['17'].slice(2, 4)), d = Number(out['17'].slice(4, 6));
+    if (d === 0) d = new Date(y, mo, 0).getDate();   // 00 = สิ้นเดือน
+    exp = y + '-' + ('0' + mo).slice(-2) + '-' + ('0' + d).slice(-2);
+  }
+  var clean = function (v) { return String(v || '').replace(/[^\x21-\x7E]/g, '').slice(0, 40); };
+  return { gtin: gtin, exp: exp, lot: clean(out['10']), serial: clean(out['21']) };
+}
+/** รหัสที่ควรเก็บเป็นบาร์โค้ดของสินค้า: GS1 → GTIN (ตัด 0 นำหน้าให้เป็น EAN-13), อื่น ๆ ใช้ตามเดิม */
+function barcodeKey(code) {
+  var g = parseGS1(code);
+  return g ? g.gtin.replace(/^0/, '') : String(code || '').trim();
+}
+/** Lot อัตโนมัติสำหรับสินค้าที่ไม่มี Lot บนกล่อง: ใช้วันหมดอายุ (ของ EXP เดียวกันรวมเป็น Lot เดียว) */
+function autoLot(exp) {
+  var d = exp ? toD(exp) : null;
+  if (d) return 'EXP' + String(d.getFullYear()).slice(-2) + ('0' + (d.getMonth() + 1)).slice(-2) + ('0' + d.getDate()).slice(-2);
+  var t = new Date();
+  return 'R' + String(t.getFullYear() + 543).slice(-2) + ('0' + (t.getMonth() + 1)).slice(-2) + ('0' + t.getDate()).slice(-2);
+}
 
 /* ═══════════════ Scanner: เครื่องยิง (keyboard) + กล้องมือถือ ═══════════════ */
 var Scanner = {
@@ -699,7 +769,8 @@ function wireScanBar(id, onHit, opt) {
     var found = Catalog.search(code, { activeOnly: true, limit: 30 });
     if (found.length === 1) { onHit({ product: found[0], barcode: '', unit: found[0].base_unit, factor: 1 }, qty); return true; }
     if (found.length > 1) { pickProduct(code).then(function (p) { if (p) onHit({ product: p, barcode: '', unit: p.base_unit, factor: 1 }, qty); }); return true; }
-    if (opt.onUnknown) opt.onUnknown(code, qty); else { beep(false); toast('ไม่พบสินค้ารหัส ' + code, 'warning'); }
+    var key = barcodeKey(code);
+    if (opt.onUnknown) opt.onUnknown(key, qty, parseGS1(code)); else { beep(false); toast('ไม่พบสินค้ารหัส ' + key, 'warning'); }
     return false;
   };
   Scanner.bindInput(input, handle);
@@ -986,6 +1057,16 @@ function evidenceDialog(row, after) {
   };
 }
 
+/** ยกเลิกเอกสาร: ถามเหตุผล → เรียก api → แจ้งผล (ใช้ร่วมทุกหน้า) */
+function voidDoc(action, payload, label, after) {
+  return promptBox('ยกเลิก ' + label, 'เหตุผลการยกเลิก (จำเป็น)').then(function (reason) {
+    if (!reason) return;
+    var p = Object.assign({}, payload, { reason: reason });
+    return api(action, p).then(function () { toast('ยกเลิก ' + label + ' แล้ว'); Catalog.refresh().catch(function () {}); if (after) after(); })
+      .catch(errToast);
+  });
+}
+
 function statusBadge(s) {
   var map = { COMPLETED: 'success', PAID: 'success', POSTED: 'success', APPROVED: 'success', OPEN: 'primary', UNPAID: 'warning',
     PARTIAL: 'info', VOID: 'secondary', SUBMITTED: 'warning', REJECTED: 'secondary', HOLD: 'warning', BLOCKED: 'danger', NORMAL: 'success' };
@@ -1091,7 +1172,9 @@ var Print = {
 
   sale80: function (d) {
     var h = d.header, s = d.shop, kind = KIND_TH[h.doc_kind] || '';
-    var title = h.doc_kind === 'ABB_TAX' ? 'ใบเสร็จรับเงิน/ใบกำกับภาษีอย่างย่อ' : kind;
+    var cn = h.doc_kind === 'CREDIT_NOTE';
+    var title = h.doc_kind === 'ABB_TAX' ? 'ใบเสร็จรับเงิน/ใบกำกับภาษีอย่างย่อ' : cn ? (h.vat_amount ? 'ใบลดหนี้/ใบรับคืนสินค้า' : 'ใบรับคืนสินค้า/คืนเงิน') : kind;
+    var A = Math.abs;
     var pp = s.promptpay_id && h.sale_type === 'CREDIT' ? '' : '';
     return html`<div class="doc80">
       <div class="c">${Print.shopHead(s, 'center')}</div><hr>
@@ -1099,21 +1182,24 @@ var Print = {
       <div>เลขที่ ${h.doc_no}<br>วันที่ ${dtTH(h.doc_date)}<br>พนักงาน ${d.cashier}</div><hr>
       <table>${d.items.map(function (i) {
         return html`<tr><td colspan="2">${i.name_snapshot}${s.vat_registered && i.vat_type === 'EXEMPT' ? ' (ยกเว้น VAT)' : ''}</td></tr>
-          <tr><td>&nbsp;${qtyFmt(i.qty)} ${i.unit} × ${money(i.unit_price)}${i.discount_line ? ' ลด ' + money(i.discount_line) : ''}</td><td class="r">${money(i.line_total)}</td></tr>`;
+          <tr><td>&nbsp;${qtyFmt(A(i.qty))} ${i.unit} × ${money(i.unit_price)}${i.discount_line ? ' ลด ' + money(i.discount_line) : ''}</td><td class="r">${money(A(i.line_total))}</td></tr>`;
       })}</table><hr>
+      ${cn ? html`<div>อ้างอิงบิล ${h.ref_doc_no}${h.note ? html`<br>เหตุผล: ${h.note}` : ''}</div><hr>` : ''}
       <table>
-        <tr><td>รวม</td><td class="r">${money(h.subtotal)}</td></tr>
+        <tr><td>${cn ? 'ยอดรับคืน' : 'รวม'}</td><td class="r">${money(A(h.subtotal))}</td></tr>
         ${h.discount_bill ? html`<tr><td>ส่วนลด</td><td class="r">-${money(h.discount_bill)}</td></tr>` : ''}
         ${h.rounding ? html`<tr><td>ปัดเศษ</td><td class="r">${money(h.rounding)}</td></tr>` : ''}
-        <tr><td><b>ยอดสุทธิ</b></td><td class="r"><b>${money(h.total + (h.rounding || 0))}</b></td></tr>
+        ${cn ? '' : html`<tr><td><b>ยอดสุทธิ</b></td><td class="r"><b>${money(h.total + (h.rounding || 0))}</b></td></tr>`}
         ${h.vat_amount ? html`<tr><td>มูลค่าสินค้า (ไม่รวม VAT)</td><td class="r">${money(h.vat_base)}</td></tr>
           <tr><td>VAT ${s.vat_rate}%</td><td class="r">${money(h.vat_amount)}</td></tr>` : ''}
         ${h.non_vat_amount && h.vat_amount ? html`<tr><td>สินค้ายกเว้น VAT</td><td class="r">${money(h.non_vat_amount)}</td></tr>` : ''}
-        ${d.payments.map(function (p) { return html`<tr><td>${METHOD_TH[p.method] || p.method}</td><td class="r">${money(p.amount)}</td></tr>`; })}
+        ${d.payments.map(function (p) { return html`<tr><td>${p.amount < 0 ? 'คืนเงิน (' + (METHOD_TH[p.method] || p.method) + ')' : (METHOD_TH[p.method] || p.method)}</td><td class="r">${money(A(p.amount))}</td></tr>`; })}
+        ${cn && A(h.total) > A(h.paid_amount) + 0.004 ? html`<tr><td>ลดยอดหนี้ค้าง</td><td class="r">${money(A(h.total) - A(h.paid_amount))}</td></tr>` : ''}
         ${h.change ? html`<tr><td>เงินทอน</td><td class="r">${money(h.change)}</td></tr>` : ''}
       </table><hr>
       ${h.doc_kind === 'ABB_TAX' ? html`<div class="c">ราคานี้รวมภาษีมูลค่าเพิ่มแล้ว</div>` : ''}
-      <div class="c">${s.footer}</div>${pp}
+      ${cn ? html`<div style="margin-top:14px">ผู้รับคืน ......................  ลูกค้า ......................</div>` : html`<div class="c">${s.footer}</div>`}${pp}
+      <div class="c" style="margin-top:4px"><svg class="jsb" data-code="${h.doc_no}" data-fmt="CODE128" style="width:60mm;height:12mm"></svg></div>
     </div>`;
   },
 
@@ -1178,6 +1264,11 @@ var Print = {
   },
   arReceipt: function (d) {
     var h = d.header;
+    if (h.method === 'WRITEOFF') return Print.frame(d, 'บันทึกตัดหนี้สูญ', Print.partyBox('ลูกหนี้', d.customer), html`
+      <table class="items"><thead><tr><th>#</th><th>เอกสาร</th><th>ยอดตัดหนี้สูญ</th></tr></thead>
+      <tbody>${d.items.map(function (i, k) { return html`<tr><td>${k + 1}</td><td>${i.source_type === 'OPENING' ? 'ยอดยกมา ' : ''}${i.source_doc_no}</td><td class="money">${money(i.amount_applied)}</td></tr>`; })}</tbody>
+      <tfoot><tr class="fw-bold"><td colspan="2">รวม (${bahtText(h.gross_amount)})</td><td class="money">${money(h.gross_amount)}</td></tr></tfoot></table>
+      <p class="mt-2">เหตุผล: ${h.ref}</p><div class="sign"><div>..............................<br>ผู้อนุมัติ (เจ้าของกิจการ)</div></div>`);
     return Print.frame(d, 'ใบเสร็จรับเงิน', Print.partyBox('ได้รับเงินจาก', d.customer), html`
       <table class="items"><thead><tr><th>#</th><th>ชำระค่า (เลขที่เอกสาร)</th><th>จำนวนเงิน</th></tr></thead>
       <tbody>${d.items.map(function (i, k) { return html`<tr><td>${k + 1}</td><td>${i.source_type === 'OPENING' ? 'ยอดยกมา ' : ''}${i.source_doc_no}</td><td class="money">${money(i.amount_applied)}</td></tr>`; })}</tbody></table>
@@ -1386,12 +1477,13 @@ var POS = {
   add: function (hit, qty) {
     var p = hit.product;
     if (p.status !== 'ACTIVE') { beep(false); toast('"' + p.name + '" ปิดการขาย', 'warning'); return; }
+    var lot = p.track_lot ? (hit.lot || '') : '';   // ยิงบาร์โค้ด GS1 → ขาย Lot ที่อยู่ในมือจริง
     var same = POS.st.cart.filter(function (l) {
-      return l.product_id === p.product_id && l.unit === hit.unit && Number(l.factor) === Number(hit.factor) && !p.track_serial && !l.lot_no;
+      return l.product_id === p.product_id && l.unit === hit.unit && Number(l.factor) === Number(hit.factor) && !p.track_serial && (l.lot_no || '') === lot;
     })[0];
     if (same) same.qty = r2(Number(same.qty) + qty);
     else POS.st.cart.push({ k: POS.st.seq++, product_id: p.product_id, barcode: hit.barcode || '', unit: hit.unit || p.base_unit,
-      factor: hit.factor || 1, bprice: hit.bprice || null, qty: qty, unit_price: null, discount_line: 0, lot_no: '', serial_no: '' });
+      factor: hit.factor || 1, bprice: hit.bprice || null, qty: qty, unit_price: null, discount_line: 0, lot_no: lot, serial_no: p.track_serial ? (hit.serial || '') : '' });
     var need = (same ? same.qty : qty) * (hit.factor || 1);
     if (p.qty_on_hand < need && App.settings.allow_negative_stock !== 'TRUE') toast('สต็อก "' + (p.short_name || p.name) + '" ในเครื่องเหลือ ' + qtyFmt(p.qty_on_hand) + ' ' + p.base_unit, 'warning');
     POS.lastAdded = p;
@@ -1667,42 +1759,100 @@ App.page('sales', { title: 'ประวัติการขาย', icon: 'bi-
           { t: 'ลูกค้า', k: 'customer_name' }, { t: 'สถานะ', f: function (r) { return statusBadge(r.status); } },
           { t: 'ยอด', k: 'total', money: true },
           { t: '', f: function (r) {
-            if (!App.isMgr() || r.status === 'VOID' || r.doc_kind === 'CREDIT_NOTE') return '';
-            return html`<div class="btn-group btn-group-sm"><button class="btn btn-outline-warning" data-ret="${r.doc_no}">คืนสินค้า</button>
+            if (!App.isMgr() || r.status === 'VOID') return '';
+            return html`<div class="btn-group btn-group-sm">${r.doc_kind !== 'CREDIT_NOTE' ? html`<button class="btn btn-outline-warning" data-ret="${r.doc_no}">คืนสินค้า</button>` : ''}
               <button class="btn btn-outline-danger" data-void="${r.doc_no}">ยกเลิก</button></div>`; } }], rows));
       });
     };
     $('#slGo').onclick = function () { busy(this, load); };
     $('#slList').onclick = function (e) {
       var v = e.target.closest('[data-void]'), rt = e.target.closest('[data-ret]');
-      if (v) promptBox('ยกเลิกบิล ' + v.dataset.void, 'เหตุผลการยกเลิก').then(function (reason) {
-        if (!reason) return; api('voidSale', { doc_no: v.dataset.void, reason: reason }).then(function () { toast('ยกเลิกแล้ว'); load(); Catalog.refresh(); }).catch(errToast);
-      });
-      if (rt) returnDialog(rt.dataset.ret, load);
+      if (v) voidDoc('voidSale', { doc_no: v.dataset.void }, 'เอกสาร ' + v.dataset.void, load);
+      if (rt) App.go('returns/' + encodeURIComponent(rt.dataset.ret));
     };
     return load();
   } });
 
-function returnDialog(docNo, after) {
-  api('getDocument', { doc_no: docNo }).then(function (d) {
-    var m = openModal({ title: 'รับคืนสินค้า ' + docNo, body: html`<table class="table table-sm"><thead><tr><th>สินค้า</th><th>ขาย</th><th>คืน</th></tr></thead>
-      <tbody>${d.items.map(function (i) { return html`<tr><td>${i.name_snapshot}</td><td>${qtyFmt(i.qty)} ${i.unit}</td>
-        <td><input class="form-control form-control-sm cart-qty" type="number" min="0" max="${i.qty}" step="any" data-line="${i.line_no}" value="0"></td></tr>`; })}</tbody></table>
-      <div class="row g-2"><div class="col-md-8"><input class="form-control" id="rtReason" placeholder="เหตุผล (จำเป็น)"></div>
-      <div class="col-md-4"><select class="form-select" id="rtMethod"><option value="CASH">คืนเงินสด</option><option value="TRANSFER">คืนโดยโอน</option></select></div></div>
-      ${d.header.sale_type === 'CREDIT' ? html`<p class="small text-muted mt-2">บิลขายเชื่อ: ระบบจะลดยอดลูกหนี้ก่อน ส่วนที่เกินจึงคืนเงิน</p>` : ''}`,
-      footer: html`<button class="btn btn-warning" id="rtOk">ออกใบลดหนี้</button>` });
-    $('#rtOk', m.el).onclick = function () {
-      var items = $$('[data-line]', m.el).map(function (i) { return { line_no: Number(i.dataset.line), qty: Number(i.value) || 0 }; }).filter(function (x) { return x.qty > 0; });
-      busy(this, function () {
-        return api('returnSale', { doc_no: docNo, items: items, reason: $('#rtReason', m.el).value, refund_method: $('#rtMethod', m.el).value }).then(function (r) {
-          m.close(); toast('ออกใบลดหนี้ ' + r.doc_no + ' คืนเงิน ' + money(r.cash_back)); Catalog.refresh(); if (after) after();
-          App.go('doc/' + encodeURIComponent(r.doc_no));
-        });
-      });
+/* ─────────────── รับคืนสินค้า / คืนเงิน ─────────────── */
+App.page('returns', { title: 'รับคืนสินค้า / คืนเงิน', short: 'รับคืน', icon: 'bi-arrow-counterclockwise', nav: true, group: 'ขาย', roles: ['OWNER', 'MANAGER'],
+  render: function (el, params) {
+    render(el, html`<div class="row g-3"><div class="col-lg-8"><div class="card p-3">
+      <h6>1. หาบิลขายเดิม</h6>
+      ${scanBar('rtScan', 'ยิงบาร์โค้ดเลขที่บิลบนใบเสร็จ / พิมพ์เลขที่บิล เช่น RC6912-00001 แล้ว Enter', { plain: true })}
+      <div class="small text-muted mb-2">หรือเลือกจากบิล 7 วันล่าสุด:</div><div id="rtRecent" class="d-flex flex-wrap gap-1 mb-2"></div>
+      <div id="rtForm"></div></div></div>
+      <div class="col-lg-4"><div class="card p-3"><h6>ใบรับคืนล่าสุด</h6><div id="rtList"></div></div></div></div>`);
+    var input = $('#rtScan');
+    var load = function (docNo) {
+      docNo = String(docNo || '').trim().toUpperCase(); if (!docNo) return;
+      render($('#rtForm'), html`<div class="text-center p-3"><div class="spinner-border"></div></div>`);
+      api('saleReturnInfo', { doc_no: docNo }).then(drawForm).catch(function (e) { render($('#rtForm'), html`<div class="alert alert-warning">${e.message}</div>`); beep(false); });
     };
-  }).catch(errToast);
-}
+    var drawForm = function (d) {
+      var any = d.items.some(function (i) { return i.returnable > 0; });
+      render($('#rtForm'), html`<hr><h6>2. เลือกสินค้าที่รับคืน — บิล <a href="#/doc/${encodeURIComponent(d.doc_no)}">${d.doc_no}</a> · ${dTH(d.doc_date)} · ${d.customer_name || ''}
+          ${d.sale_type === 'CREDIT' ? html` <span class="badge text-bg-warning">ขายเชื่อ ค้าง ${money(d.ar_balance)}</span>` : ''}</h6>
+        <div class="table-responsive"><table class="table table-sm align-middle"><thead class="table-light"><tr><th>สินค้า</th><th>ขาย</th><th>คืนแล้ว</th><th>รับคืน</th><th>สภาพ</th><th class="money">คืนเงิน/หน่วย</th></tr></thead>
+        <tbody>${d.items.map(function (i) {
+          return html`<tr><td>${i.name}${i.serial_no ? html`<br><small>S/N ${i.serial_no}</small>` : ''}${i.lot_no ? html`<br><small class="text-muted">Lot ${String(i.lot_no).replace(/:[\d.]+/g, '')}</small>` : ''}</td>
+            <td>${qtyFmt(i.qty)} ${i.unit}</td><td>${qtyFmt(i.returned)}</td>
+            <td><input class="form-control form-control-sm cart-qty" type="number" min="0" max="${i.returnable}" step="any" data-line="${i.line_no}" data-unit="${i.refund_per_unit}" value="0" ${i.returnable > 0 ? '' : 'disabled'}></td>
+            <td><select class="form-select form-select-sm" data-cond="${i.line_no}" style="min-width:130px"><option value="RESTOCK">ดี — เข้าสต็อก</option><option value="DAMAGED">เสีย — ไม่เข้าสต็อก</option></select></td>
+            <td class="money">${money(i.refund_per_unit)}</td></tr>`; })}</tbody></table></div>
+        ${any ? html`<div class="row g-2 align-items-end">
+          <div class="col-md-5"><label class="form-label small">เหตุผลการคืน *</label><input class="form-control" id="rtReason" placeholder="เช่น ผิดไซส์ / ชำรุด / ลูกค้าเปลี่ยนใจ"></div>
+          <div class="col-md-3"><label class="form-label small">วิธีคืนเงิน</label><select class="form-select" id="rtMethod">${['CASH', 'TRANSFER', 'PROMPTPAY'].map(function (k) { return html`<option value="${k}">${METHOD_TH[k]}</option>`; })}</select></div>
+          <div class="col-md-4 text-end"><div class="small text-muted">ยอดคืน</div><div class="pos-total" id="rtTotal">0.00</div></div></div>
+          ${d.sale_type === 'CREDIT' ? html`<p class="small text-muted mt-1">บิลขายเชื่อ: ระบบลดยอดหนี้ค้างของบิลก่อน ส่วนที่เกินจึงคืนเงินตามวิธีที่เลือก</p>` : ''}
+          <button class="btn btn-warning btn-lg mt-2" id="rtOk"><i class="bi bi-arrow-counterclockwise"></i> ยืนยันรับคืน / คืนเงิน</button>`
+        : html`<div class="alert alert-secondary">บิลนี้รับคืนครบทุกรายการแล้ว</div>`}`);
+      var calc = function () {
+        var t = $$('[data-line]', $('#rtForm')).reduce(function (a, x) { return a + Math.min(Number(x.value) || 0, Number(x.max)) * Number(x.dataset.unit); }, 0);
+        if ($('#rtTotal')) $('#rtTotal').textContent = money(t);
+      };
+      $('#rtForm').oninput = calc;
+      if ($('#rtOk')) $('#rtOk').onclick = function () {
+        var items = $$('[data-line]', $('#rtForm')).map(function (x) {
+          return { line_no: Number(x.dataset.line), qty: Number(x.value) || 0, condition: $('[data-cond="' + x.dataset.line + '"]').value };
+        }).filter(function (x) { return x.qty > 0; });
+        if (!items.length) return toast('ใส่จำนวนที่รับคืนอย่างน้อย 1 รายการ', 'warning');
+        busy(this, function () {
+          return api('returnSale', { doc_no: d.doc_no, items: items, reason: $('#rtReason').value, refund_method: $('#rtMethod').value }).then(function (r) {
+            Catalog.refresh().catch(function () {});
+            var m = openModal({ title: 'บันทึกรับคืนแล้ว', size: 'modal-md', body: html`<div class="text-center"><div class="text-muted">ใบรับคืน ${r.doc_no}</div>
+              ${r.cash_back ? html`<div class="display-6 fw-bold text-danger my-2">คืนเงิน ${money(r.cash_back)}</div>` : html`<div class="fs-4 my-2">ลดยอดหนี้ ${money(r.refund)}</div>`}</div>`,
+              footer: html`<button class="btn btn-outline-secondary" id="rtA4">A4</button><button class="btn btn-brand" id="rt80"><i class="bi bi-printer"></i> พิมพ์ใบรับคืน</button>
+                <button class="btn btn-secondary" data-bs-dismiss="modal">ปิด</button>` });
+            $('#rt80', m.el).onclick = function () { Print.doc(r.doc_no, '80mm'); m.close(); };
+            $('#rtA4', m.el).onclick = function () { Print.doc(r.doc_no, 'A4'); m.close(); };
+            render($('#rtForm'), ''); input.value = ''; drawList();
+          });
+        });
+      };
+    };
+    var drawList = function () {
+      api('listSales', { from: isoDate(addDays(-30)), to: isoDate() }).then(function (rows) {
+        var cns = rows.filter(function (r) { return r.doc_kind === 'CREDIT_NOTE'; }).slice(0, 20);
+        render($('#rtList'), cns.length ? html`<div class="list-group list-group-flush">${cns.map(function (r) {
+          return html`<div class="list-group-item px-0"><div class="d-flex justify-content-between"><a href="#/doc/${encodeURIComponent(r.doc_no)}">${r.doc_no}</a>
+            <span class="money">${money(Math.abs(r.total))}</span></div><small class="text-muted">${dtTH(r.doc_date)} · อ้าง ${r.ref_doc_no}</small>
+            ${r.status === 'VOID' ? html` ${statusBadge('VOID')}` : html` <a class="small clickable text-danger" data-voidcn="${r.doc_no}">ยกเลิก</a>`}</div>`; })}</div>`
+          : html`<p class="text-muted small">ยังไม่มีใบรับคืนใน 30 วัน</p>`);
+        var sales = rows.filter(function (r) { return r.doc_kind !== 'CREDIT_NOTE' && r.status !== 'VOID'; }).slice(0, 12);
+        render($('#rtRecent'), html`${sales.map(function (r) { return html`<span class="chip" data-pick="${r.doc_no}">${r.doc_no} · ${money(r.total)}</span>`; })}`);
+      }).catch(errToast);
+    };
+    Scanner.bindInput(input, function (code) { load(code); return true; });
+    $('#rtScanCam').onclick = function () { Scanner.open(function (code) { load(code); return true; }, { title: 'สแกนบาร์โค้ดเลขที่บิล' }); };
+    $('#rtScanFind').classList.add('d-none');
+    $('#rtRecent').onclick = function (e) { var c = e.target.closest('[data-pick]'); if (c) { input.value = c.dataset.pick; load(c.dataset.pick); } };
+    $('#rtList').onclick = function (e) {
+      var v = e.target.closest('[data-voidcn]'); if (!v) return;
+      voidDoc('voidSale', { doc_no: v.dataset.voidcn }, 'ใบรับคืน ' + v.dataset.voidcn + ' (สินค้าจะถูกตัดออกจากสต็อกอีกครั้ง และยอดคืนเงินถูกตัดออกจากกะ)', drawList);
+    };
+    drawList();
+    if (params[0]) { input.value = params[0]; load(params[0]); }
+  } });
 window.__loaded = (window.__loaded || []).concat('js_Sell');   // ใช้ตรวจว่าไฟล์นี้โหลดครบ (ต้องเป็นบรรทัดสุดท้าย)
 </script>
 
@@ -1725,7 +1875,7 @@ function bindBarcodeDialog(pid, after) {
     <p class="small text-muted mt-2 mb-0">บาร์โค้ดชิ้นเดี่ยวใช้ 1 · บาร์โค้ดแพ็ค/ลัง ใส่จำนวนในแพ็ค เช่น 10</p>
     <div id="bbMsg" class="small mt-2"></div>` });
   var save = function (code) {
-    code = String(code || '').trim(); if (!code) return false;
+    code = barcodeKey(code); if (!code) return false;
     var ex = Catalog.byBarcode[code];
     if (ex && ex.product_id !== pid) { beep(false); $('#bbMsg', m.el).className = 'small mt-2 text-danger'; $('#bbMsg', m.el).textContent = 'บาร์โค้ด ' + code + ' ใช้กับ "' + Catalog.pname(ex.product_id) + '" แล้ว'; return false; }
     var factor = Number($('#bbFactor', m.el).value) || 1;
@@ -1773,15 +1923,20 @@ var Recv = {
   save: function () { try { localStorage.setItem(Recv.key(), JSON.stringify(Recv.st)); } catch (e) {} },
   add: function (hit, qty) {
     var p = hit.product;
-    var same = Recv.st.lines.filter(function (l) { return l.product_id === p.product_id && l.unit === hit.unit && !p.track_lot && !p.track_serial; })[0];
+    // สินค้า Lot: รวมบรรทัดเฉพาะ Lot เดียวกัน (ยิง GS1 ได้ Lot มาเลย) · สินค้าทั่วไป: รวมตามหน่วย
+    var same = Recv.st.lines.filter(function (l) {
+      if (l.product_id !== p.product_id || l.unit !== hit.unit || p.track_serial) return false;
+      return p.track_lot ? !!hit.lot && l.lot_no === hit.lot : true;
+    })[0];
     if (same) same.qty = r2(Number(same.qty) + qty);
     else {
       var lastCost = p.cost_avg ? r2(p.cost_avg * (hit.factor || 1)) : '';
       Recv.st.lines.unshift({ k: Recv.st.seq++, product_id: p.product_id, barcode: hit.barcode || '', unit: hit.unit || p.base_unit,
-        factor: hit.factor || 1, qty: qty, unit_cost: lastCost, lot_no: '', exp_date: '', serial_nos: '' });
+        factor: hit.factor || 1, qty: qty, unit_cost: lastCost, lot_no: hit.lot || '', exp_date: hit.exp || '', serial_nos: hit.serial || '' });
     }
     Recv.save(); Recv.draw(); beep(true);
-    if (p.track_lot && !same) {
+    if (hit.lot) toast('อ่าน Lot ' + hit.lot + (hit.exp ? ' · EXP ' + dTH(hit.exp) : '') + ' จากบาร์โค้ดแล้ว', 'info');
+    if (p.track_lot && !same && !hit.lot) {
       var newK = Recv.st.lines[0].k;   // จำไว้ก่อน — ถ้ากดบันทึกเร็ว รายการอาจถูกล้างก่อนครบ 50 ms
       setTimeout(function () { var i = $('[data-k="' + newK + '"] [data-f=lot_no]'); if (i) i.focus(); }, 50);
     }
@@ -1813,7 +1968,7 @@ var Recv = {
         <div class="row g-1 mt-1">
           <div class="col-4 col-md-2"><label class="small text-muted">จำนวน (${l.unit})</label><input class="form-control form-control-sm" type="number" inputmode="decimal" step="any" data-f="qty" value="${l.qty}"></div>
           <div class="col-4 col-md-2"><label class="small text-muted">${Recv.st.supplier_vat !== false ? "ทุน/หน่วย (ก่อน VAT)" : "ทุน/หน่วย (ตามบิล)"}</label><input class="form-control form-control-sm" type="number" inputmode="decimal" step="any" data-f="unit_cost" value="${l.unit_cost}"></div>
-          ${p.track_lot ? html`<div class="col-4 col-md-2"><label class="small text-muted">Lot *</label><input class="form-control form-control-sm" data-f="lot_no" value="${l.lot_no}"></div>
+          ${p.track_lot ? html`<div class="col-4 col-md-2"><label class="small text-muted">Lot * <a class="clickable" data-act="autolot" title="สินค้าไม่มี Lot บนกล่อง: สร้างจากวันหมดอายุ">สร้าง</a></label><input class="form-control form-control-sm" data-f="lot_no" value="${l.lot_no}"></div>
             <div class="col-6 col-md-3"><label class="small text-muted">วันหมดอายุ *</label><input class="form-control form-control-sm" type="date" data-f="exp_date" value="${l.exp_date}"></div>` : ''}
           ${p.track_serial ? html`<div class="col-12 col-md-3"><label class="small text-muted">S/N (คั่นด้วยเว้นวรรค)</label><input class="form-control form-control-sm" data-f="serial_nos" value="${l.serial_nos}"></div>` : ''}
           <div class="col-4 col-md-2 text-end"><label class="small text-muted">รวม</label><div class="fw-bold">${money(l._t)}</div></div></div></div>`;
@@ -1878,6 +2033,10 @@ App.page('receive', { title: 'รับสินค้าเข้า', short: '
       var line = Recv.st.lines.filter(function (x) { return String(x.k) === box.dataset.k; })[0];
       if (a.dataset.act === 'del') { Recv.st.lines = Recv.st.lines.filter(function (x) { return x !== line; }); Recv.save(); Recv.draw(); }
       if (a.dataset.act === 'bc') bindBarcodeDialog(line.product_id, function () { Recv.draw(); });
+      if (a.dataset.act === 'autolot') {
+        if (!line.exp_date) toast('ใส่วันหมดอายุก่อน ระบบจะตั้ง Lot จากวันหมดอายุ (ไม่มีวันหมดอายุ จะใช้วันที่รับแทน)', 'info');
+        line.lot_no = autoLot(line.exp_date); Recv.save(); Recv.draw();
+      }
     });
     $('#rvClear').onclick = function () { confirmBox('ล้างร่างใบรับสินค้า?').then(function (y) { if (y) { Recv.st = Recv.blank(); Recv.save(); App.route(); } }); };
     $('#rvSave').onclick = function () {
@@ -1909,10 +2068,20 @@ App.page('purchases', { title: 'ประวัติรับสินค้า
         { t: 'เลขที่', f: function (r) { return html`<a href="#/doc/${encodeURIComponent(r.doc_no)}">${r.doc_no}</a>`; } },
         { t: 'วันที่', f: function (r) { return dTH(r.doc_date); } }, { t: 'ผู้จำหน่าย', k: 'supplier_name' },
         { t: 'ใบกำกับ', k: 'supplier_invoice_no' }, { t: 'ประเภท', f: function (r) { return r.purchase_type === 'CREDIT' ? 'เชื่อ' : 'สด'; } },
-        { t: 'สถานะจ่าย', f: function (r) { return statusBadge(r.payment_status); } },
+        { t: 'สถานะ', f: function (r) { return html`${statusBadge(r.status === 'VOID' ? 'VOID' : r.payment_status)}${App.isMgr() && r.status === 'POSTED' ? html` <a class="small clickable text-danger" data-voidgr="${r.doc_no}">ยกเลิก</a>` : ''}`; } },
         { t: 'หลักฐาน', f: function (r) { return html`${evidenceBadge(r.evidence_type || (r.supplier_invoice_no ? 'RECEIPT' : 'NONE'), r.evidence_url, r.evidence_file_ids)} <a class="small clickable" data-ev="${r.doc_no}">${App.isMgr() ? 'แก้/แนบรูป' : 'แนบรูป'}</a>`; } },
         { t: 'ยอด', k: 'total', money: true }], rows)}`);
       el.onclick = function (e) {
+        var vg = e.target.closest('[data-voidgr]');
+        if (vg) {
+          promptBox('ยกเลิกใบรับสินค้า ' + vg.dataset.voidgr, 'เหตุผล (เช่น ลงยอด VAT ผิด จะรับเข้าใหม่)').then(function (reason) {
+            if (!reason) return;
+            api('voidPurchase', { doc_no: vg.dataset.voidgr, reason: reason }).then(function () {
+              toast('ยกเลิกแล้ว — รับสินค้าเข้าใหม่ให้ถูกต้องที่หน้า "รับสินค้าเข้า"'); Catalog.refresh(); App.route();
+            }).catch(errToast);
+          });
+          return;
+        }
         var a = e.target.closest('[data-ev]'); if (!a) return;
         var r = rows.filter(function (x) { return x.doc_no === a.dataset.ev; })[0];
         if (!App.isMgr()) {   // พนักงานสต็อก: แนบรูปได้อย่างเดียว
@@ -2041,9 +2210,17 @@ App.page('count', { title: 'ตรวจนับสต็อก', short: 'น�
   };
   wireScanBar('ctScan', function (hit, qty) {
     var p = hit.product, n = qty * (hit.factor || 1);
-    var ex = st.items.filter(function (i) { return i.product_id === p.product_id && (!p.track_lot || i === st.items[0]); })[0];
+    var ex = st.items.filter(function (i) {
+      if (i.product_id !== p.product_id) return false;
+      if (!p.track_lot) return true;
+      return hit.lot ? i.lot_no === hit.lot : i === st.items[0];
+    })[0];
     if (ex && (!p.track_lot || ex.lot_no)) ex.counted_qty = r2(Number(ex.counted_qty) + n);
-    else { ex = { key: p.product_id + '|' + Date.now(), product_id: p.product_id, lot_no: '', counted_qty: n }; st.items.unshift(ex); if (p.track_lot) chooseLot(ex); }
+    else {
+      ex = { key: p.product_id + '|' + (hit.lot || Date.now()), product_id: p.product_id, lot_no: hit.lot || '', counted_qty: n };
+      st.items.unshift(ex);
+      if (p.track_lot && !hit.lot) chooseLot(ex);
+    }
     save(); draw(); beep(true);
   }, { continuous: true });
   $('#ctScope').onchange = function () { st.scope = this.value; save(); };
@@ -2438,7 +2615,7 @@ function agingClass(r) { return r.days_overdue > 60 ? 'text-danger fw-bold' : r.
 /* ─────────────── ลูกหนี้ ─────────────── */
 App.page('ar', { title: 'ลูกหนี้ / วางบิล', icon: 'bi-person-lines-fill', nav: true, group: 'บัญชี', roles: ['OWNER', 'MANAGER', 'CASHIER'], render: function (el, params) {
   var tab = params[0] || 'open';
-  var tabs = [['open', 'ค้างชำระ'], ['bn', 'ใบวางบิล'], ['follow', 'ติดตามหนี้'], ['statement', 'Statement']];
+  var tabs = [['open', 'ค้างชำระ'], ['bn', 'ใบวางบิล'], ['receipts', 'ใบเสร็จรับชำระ'], ['follow', 'ติดตามหนี้'], ['statement', 'Statement']];
   if (App.role() === 'OWNER') tabs.push(['opening', 'ยอดยกมา']);
   render(el, html`<ul class="nav nav-tabs mb-3">${tabs.map(function (t) { return html`<li class="nav-item"><a class="nav-link ${tab === t[0] ? 'active' : ''}" href="#/ar/${t[0]}">${t[1]}</a></li>`; })}</ul><div id="arBody"></div>`);
   var body = $('#arBody');
@@ -2460,7 +2637,8 @@ App.page('ar', { title: 'ลูกหนี้ / วางบิล', icon: 'bi-
           { t: 'ยอดเอกสาร', k: 'total', money: true }, { t: 'คงค้าง', k: 'balance', money: true }], g.rows)}
         <div class="d-flex flex-wrap gap-2">${App.isMgr() ? html`<button class="btn btn-sm btn-outline-primary" data-bn="${g.id}"><i class="bi bi-file-earmark-text"></i> สร้างใบวางบิล</button>` : ''}
           <button class="btn btn-sm btn-brand" data-rv="${g.id}"><i class="bi bi-cash"></i> รับชำระ</button>
-          <button class="btn btn-sm btn-outline-secondary" data-log="${g.id}"><i class="bi bi-telephone"></i> บันทึกการติดตาม</button></div></div>`;
+          <button class="btn btn-sm btn-outline-secondary" data-log="${g.id}"><i class="bi bi-telephone"></i> บันทึกการติดตาม</button>
+          ${App.role() === 'OWNER' ? html`<button class="btn btn-sm btn-outline-danger ms-auto" data-wo="${g.id}"><i class="bi bi-x-octagon"></i> ตัดหนี้สูญ</button>` : ''}</div></div>`;
     })}` : html`<p class="text-muted">ไม่มีลูกหนี้ค้างชำระ</p>`);
     var picked = function (cid) {
       return $$('[data-cust="' + cid + '"] [data-pick]:checked').map(function (c) {
@@ -2489,6 +2667,30 @@ App.page('ar', { title: 'ลูกหนี้ / วางบิล', icon: 'bi-
         receiveDialog(rv.dataset.rv, sel2);
       }
       if (lg) collectionDialog(lg.dataset.log);
+      var wo = e.target.closest('[data-wo]');
+      if (wo) {
+        var sel3 = picked(wo.dataset.wo);
+        if (!sel3.length) return toast('ติ๊กเลือกบิลที่จะตัดหนี้สูญก่อน', 'warning');
+        var amt = sel3.reduce(function (a, r) { return a + r.balance; }, 0);
+        promptBox('ตัดหนี้สูญ ' + sel3.length + ' บิล รวม ' + money(amt) + ' บาท', 'เหตุผล (เช่น ติดตามแล้วเก็บไม่ได้ / ลูกค้าปิดกิจการ) — บันทึกเป็นค่าใช้จ่ายหนี้สูญ').then(function (reason) {
+          if (!reason) return;
+          api('writeOffAR', { customer_id: wo.dataset.wo, reason: reason, items: sel3.map(function (r) { return { source_type: r.source_type, doc_no: r.doc_no, amount: r.balance }; }) })
+            .then(function (r) { toast('ตัดหนี้สูญ ' + r.doc_no + ' แล้ว'); App.route(); }).catch(errToast);
+        });
+      }
+    };
+  });
+
+  if (tab === 'receipts') return api('listARReceipts', {}).then(function (rows) {
+    var draw = function () { App.route(); };
+    render(body, dataTable([{ t: 'เลขที่', f: function (r) { return html`<a href="#/doc/${encodeURIComponent(r.doc_no)}">${r.doc_no}</a>`; } },
+      { t: 'วันที่', f: function (r) { return dTH(r.doc_date); } }, { t: 'ลูกค้า', k: 'customer_name' },
+      { t: 'ประเภท', f: function (r) { return r.method === 'WRITEOFF' ? 'ตัดหนี้สูญ' : (METHOD_TH[r.method] || r.method); } },
+      { t: 'สถานะ', f: function (r) { return statusBadge(r.status); } }, { t: 'ยอด', k: 'gross_amount', money: true },
+      { t: '', f: function (r) { return App.isMgr() && r.status !== 'VOID' && (r.method !== 'WRITEOFF' || App.role() === 'OWNER') ? html`<button class="btn btn-sm btn-outline-danger" data-void="${r.doc_no}">ยกเลิก</button>` : ''; } }], rows));
+    body.onclick = function (e) {
+      var v = e.target.closest('[data-void]'); if (!v) return;
+      voidDoc('voidARReceipt', { doc_no: v.dataset.void }, v.dataset.void + ' (ยอดหนี้จะกลับมาค้างเท่าเดิม)', draw);
     };
   });
 
@@ -2585,7 +2787,7 @@ function collectionDialog(customerId) {
 }
 
 function openingForm(body, partyType) {
-  render(body, html`<div class="card p-3" style="max-width:640px"><h6>ยอดยกมา${partyType === 'CUSTOMER' ? 'ลูกหนี้' : 'เจ้าหนี้'} (บิลค้างเดิมก่อนเริ่มใช้ระบบ — บันทึกทีละบิล)</h6>
+  render(body, html`<div class="card p-3 mb-3"><h6>ยอดยกมาที่บันทึกแล้ว</h6><div id="obList"></div></div><div class="card p-3" style="max-width:640px"><h6>ยอดยกมา${partyType === 'CUSTOMER' ? 'ลูกหนี้' : 'เจ้าหนี้'} (บิลค้างเดิมก่อนเริ่มใช้ระบบ — บันทึกทีละบิล)</h6>
     <button class="btn btn-outline-secondary mb-2" id="obParty">เลือก${partyType === 'CUSTOMER' ? 'ลูกค้า' : 'ผู้จำหน่าย'}</button>
     <form id="obf"><div class="row g-2"><div class="col-md-6"><label class="form-label small">เลขที่เอกสารเดิม *</label><input class="form-control" name="ref_doc_no"></div>
     <div class="col-md-6"><label class="form-label small">ยอดค้าง *</label><input class="form-control" type="number" step="any" name="amount"></div>
@@ -2598,14 +2800,27 @@ function openingForm(body, partyType) {
   $('#obSave').onclick = function () {
     if (!party) return toast('เลือกคู่ค้าก่อน', 'warning');
     var f = formData($('#obf')); f.party_type = partyType; f.party_id = party.customer_id || party.supplier_id;
-    busy(this, function () { return api('addOpeningBalance', f).then(function (r) { toast('บันทึก ' + r.ob_id); $('#obf').reset(); }); });
+    busy(this, function () { return api('addOpeningBalance', f).then(function (r) { toast('บันทึก ' + r.ob_id); $('#obf').reset(); drawOb(); }); });
   };
+  var drawOb = function () {
+    api('listOpeningBalances', { party_type: partyType }).then(function (rows) {
+      render($('#obList'), dataTable([{ t: 'รหัส', k: 'ob_id' }, { t: partyType === 'CUSTOMER' ? 'ลูกค้า' : 'ผู้จำหน่าย', k: 'party_name' },
+        { t: 'เอกสารเดิม', k: 'ref_doc_no' }, { t: 'ครบกำหนด', f: function (r) { return dTH(r.due_date); } },
+        { t: 'ยอด', k: 'amount', money: true }, { t: 'คงค้าง', k: 'balance', money: true },
+        { t: '', f: function (r) { return r.status === 'VOID' ? statusBadge('VOID') : html`<button class="btn btn-sm btn-outline-danger" data-voidob="${r.ob_id}">ยกเลิก</button>`; } }], rows));
+    }).catch(errToast);
+  };
+  $('#obList').onclick = function (e) {
+    var v = e.target.closest('[data-voidob]'); if (!v) return;
+    voidDoc('voidOpeningBalance', { ob_id: v.dataset.voidob }, 'ยอดยกมา ' + v.dataset.voidob, drawOb);
+  };
+  drawOb();
 }
 
 /* ─────────────── เจ้าหนี้ ─────────────── */
 App.page('ap', { title: 'เจ้าหนี้ / จ่ายเงิน', icon: 'bi-wallet2', nav: true, group: 'บัญชี', roles: ['OWNER', 'MANAGER'], render: function (el, params) {
   var tab = params[0] || 'open';
-  var tabs = [['open', 'ค้างจ่าย'], ['return', 'คืนสินค้าผู้จำหน่าย']];
+  var tabs = [['open', 'ค้างจ่าย'], ['payments', 'ใบสำคัญจ่าย'], ['return', 'คืนสินค้าผู้จำหน่าย']];
   if (App.role() === 'OWNER') tabs.push(['opening', 'ยอดยกมา']);
   render(el, html`<ul class="nav nav-tabs mb-3">${tabs.map(function (t) { return html`<li class="nav-item"><a class="nav-link ${tab === t[0] ? 'active' : ''}" href="#/ap/${t[0]}">${t[1]}</a></li>`; })}</ul><div id="apBody"></div>`);
   var body = $('#apBody');
@@ -2626,6 +2841,17 @@ App.page('ap', { title: 'เจ้าหนี้ / จ่ายเงิน', i
       var sel = $$('[data-sup="' + b.dataset.pay + '"] [data-pick]:checked').map(function (c) { return by[b.dataset.pay].rows.filter(function (r) { return r.doc_no === c.dataset.pick; })[0]; });
       if (!sel.length) return toast('ติ๊กเลือกบิลก่อน', 'warning');
       payDialog(b.dataset.pay, sel);
+    };
+  });
+  if (tab === 'payments') return api('listAPPayments', {}).then(function (rows) {
+    render(body, dataTable([{ t: 'เลขที่', f: function (r) { return html`<a href="#/doc/${encodeURIComponent(r.doc_no)}">${r.doc_no}</a>`; } },
+      { t: 'วันที่', f: function (r) { return dTH(r.doc_date); } }, { t: 'ผู้จำหน่าย', k: 'supplier_name' },
+      { t: 'วิธีจ่าย', f: function (r) { return METHOD_TH[r.method] || r.method; } }, { t: '50 ทวิ', k: 'wht_doc_no' },
+      { t: 'สถานะ', f: function (r) { return statusBadge(r.status); } }, { t: 'จ่ายสุทธิ', k: 'net_paid', money: true },
+      { t: '', f: function (r) { return r.status !== 'VOID' ? html`<button class="btn btn-sm btn-outline-danger" data-void="${r.doc_no}">ยกเลิก</button>` : ''; } }], rows));
+    body.onclick = function (e) {
+      var v = e.target.closest('[data-void]'); if (!v) return;
+      voidDoc('voidAPPayment', { doc_no: v.dataset.void }, v.dataset.void + ' (หนี้จะกลับมาค้าง และ 50 ทวิ ที่ออกพร้อมกันถูกยกเลิก)', function () { App.route(); });
     };
   });
   if (tab === 'return') return purchaseReturnForm(body);
@@ -2679,7 +2905,21 @@ function purchaseReturnForm(body) {
     <div class="col-md-4"><input class="form-control" id="prRef" placeholder="อ้างอิงใบรับสินค้า (GR)"></div><div class="col-md-4"><input class="form-control" id="prCn" placeholder="เลขใบลดหนี้ของผู้จำหน่าย"></div>
     <div class="col-md-8"><input class="form-control" id="prReason" placeholder="เหตุผล * เช่น สินค้าชำรุด/ใกล้หมดอายุ"></div>
     <div class="col-md-4"><select class="form-select" id="prRefund"><option value="CREDIT">หักจากยอดเจ้าหนี้</option><option value="CASH">ผู้จำหน่ายคืนเงิน</option></select></div></div>
-    ${scanBar('prScan')}<div id="prLines"></div><button class="btn btn-warning mt-2" id="prSave">บันทึกคืนสินค้า</button></div>`);
+    ${scanBar('prScan')}<div id="prLines"></div><button class="btn btn-warning mt-2" id="prSave">บันทึกคืนสินค้า</button></div>
+    <div class="card p-3 mt-3"><h6>ใบคืนสินค้าที่บันทึกแล้ว</h6><div id="prList"></div></div>`);
+  var drawPr = function () {
+    api('listPurchaseReturns', {}).then(function (rows) {
+      render($('#prList'), dataTable([{ t: 'เลขที่', f: function (r) { return html`<a href="#/doc/${encodeURIComponent(r.doc_no)}">${r.doc_no}</a>`; } },
+        { t: 'วันที่', f: function (r) { return dTH(r.doc_date); } }, { t: 'ผู้จำหน่าย', k: 'supplier_name' }, { t: 'เหตุผล', k: 'reason' },
+        { t: 'สถานะ', f: function (r) { return statusBadge(r.status); } }, { t: 'ยอด', k: 'total', money: true },
+        { t: '', f: function (r) { return r.status === 'POSTED' ? html`<button class="btn btn-sm btn-outline-danger" data-voidpr="${r.doc_no}">ยกเลิก</button>` : ''; } }], rows));
+    }).catch(errToast);
+  };
+  $('#prList').onclick = function (e) {
+    var v = e.target.closest('[data-voidpr]'); if (!v) return;
+    voidDoc('voidPurchaseReturn', { doc_no: v.dataset.voidpr }, v.dataset.voidpr + ' (สินค้ากลับเข้าสต็อก)', drawPr);
+  };
+  drawPr();
   var draw = function () {
     render($('#prLines'), dataTable([{ t: 'สินค้า', f: function (l) { return Catalog.pname(l.product_id); } },
       { t: 'Lot', f: function (l) { return Catalog.byId[l.product_id].track_lot ? html`<input class="form-control form-control-sm" data-k="${l.k}" data-f="lot_no" value="${l.lot_no}">` : '-'; } },
@@ -2697,7 +2937,7 @@ function purchaseReturnForm(body) {
     busy(this, function () {
       return api('purchaseReturn', { supplier_id: sup.supplier_id, purchase_doc_no: $('#prRef').value, supplier_cn_no: $('#prCn').value, reason: $('#prReason').value,
         refund: $('#prRefund').value, items: lines.map(function (l) { return { product_id: l.product_id, lot_no: l.lot_no, qty: Number(l.qty), unit_cost: l.unit_cost }; }) })
-        .then(function (r) { toast('บันทึก ' + r.doc_no); Catalog.refresh(); App.go('doc/' + encodeURIComponent(r.doc_no)); });
+        .then(function (r) { toast('บันทึก ' + r.doc_no); Catalog.refresh(); lines = []; draw(); drawPr(); });
     });
   };
   draw();
@@ -2737,11 +2977,16 @@ App.page('owner', { title: 'เงินเจ้าของ', icon: 'bi-person
   var hist = function () {
     return api('listOwnerTxns', {}).then(function (rows) {
       var T = { DRAW: 'ถอนเงิน', DRAW_STOCK: 'หยิบสินค้า', CONTRIBUTE: 'ลงทุนเพิ่ม' };
-      var sumOut = rows.filter(function (r) { return r.type !== 'CONTRIBUTE'; }).reduce(function (a, r) { return a + Number(r.amount); }, 0);
+      var sumOut = rows.filter(function (r) { return r.type !== 'CONTRIBUTE' && r.status !== 'VOID'; }).reduce(function (a, r) { return a + Number(r.amount); }, 0);
       render($('#owHist'), dataTable([{ t: 'เลขที่', f: function (r) { return html`<a href="#/doc/${encodeURIComponent(r.doc_no)}">${r.doc_no}</a>`; } },
         { t: 'วันที่', f: function (r) { return dTH(r.doc_date); } }, { t: 'ประเภท', f: function (r) { return T[r.type]; } },
-        { t: 'ช่องทาง', f: function (r) { return METHOD_TH[r.method] || '-'; } }, { t: 'หมายเหตุ', k: 'note' }, { t: 'จำนวน', k: 'amount', money: true }], rows,
-        { foot: html`<tr><td colspan="5">รวมถอนใช้ส่วนตัวปีนี้</td><td class="money">${money(sumOut)}</td></tr>` }));
+        { t: 'ช่องทาง', f: function (r) { return METHOD_TH[r.method] || '-'; } }, { t: 'หมายเหตุ', k: 'note' }, { t: 'จำนวน', k: 'amount', money: true },
+        { t: '', f: function (r) { return r.status === 'VOID' ? statusBadge('VOID') : html`<a class="small clickable text-danger" data-voidow="${r.doc_no}">ยกเลิก</a>`; } }], rows,
+        { foot: html`<tr><td colspan="5">รวมถอนใช้ส่วนตัวปีนี้</td><td class="money">${money(sumOut)}</td><td></td></tr>` }));
+      $('#owHist').onclick = function (e) {
+        var v = e.target.closest('[data-voidow]'); if (!v) return;
+        voidDoc('voidOwnerTxn', { doc_no: v.dataset.voidow }, v.dataset.voidow, hist);
+      };
     });
   };
   $('#owSave').onclick = function () {
@@ -2789,8 +3034,11 @@ App.page('expenses', { title: 'ค่าใช้จ่าย', icon: 'bi-cash-s
         { t: 'ผู้รับเงิน', k: 'payee_name' }, { t: 'สถานะ', f: function (r) { return statusBadge(r.payment_status); } },
         { t: 'หลักฐาน', f: function (r) { return html`${evidenceBadge(r.evidence_type || (r.tax_invoice_no ? 'RECEIPT' : 'NONE'), r.evidence_url, r.evidence_file_ids)} <a class="small clickable" data-ev="${r.doc_no}">แก้/แนบรูป</a>
           ${r.evidence_type === 'SUBSTITUTE' ? html` <a class="small clickable" data-sub="${r.doc_no}">พิมพ์ใบรับรอง</a>` : ''}`; } },
-        { t: 'ยอด', f: function (r) { return money(Number(r.amount) + Number(r.vat_amount || 0)); } }], rows));
+        { t: 'ยอด', f: function (r) { return money(Number(r.amount) + Number(r.vat_amount || 0)); } },
+        { t: '', f: function (r) { return r.status === 'VOID' ? statusBadge('VOID') : html`<a class="small clickable text-danger" data-voidex="${r.doc_no}">ยกเลิก</a>`; } }], rows));
       $('#exList').onclick = function (e) {
+        var vx = e.target.closest('[data-voidex]');
+        if (vx) return voidDoc('voidExpense', { doc_no: vx.dataset.voidex }, 'ค่าใช้จ่าย ' + vx.dataset.voidex, load);
         var a = e.target.closest('[data-ev]'), sb = e.target.closest('[data-sub]');
         if (sb) api('getDocument', { doc_no: sb.dataset.sub, substitute: true }).then(function (d) { Print.out(Print.render(d), 'A4'); }).catch(errToast);
         if (!a) return;
@@ -3109,6 +3357,30 @@ var HELP = [
     <h6>เปิด/ปิดกะ (ไม่บังคับ)</h6>
     <p>เปิดร้าน: <b>เปิดกะ</b> ใส่เงินทอนตั้งต้น · ปิดร้าน: <b>ปิดกะ</b> ใส่เงินสดที่นับได้ ระบบสรุปยอดแต่ละช่องทางและส่วนต่าง</p>` },
 
+  { id: 'returns', title: 'รับคืนสินค้า / คืนเงิน', icon: 'bi-arrow-counterclockwise', roles: ['OWNER', 'MANAGER'], body: `
+    <ol><li>เมนู <b>รับคืนสินค้า</b> → ยิงบาร์โค้ด<b>เลขที่บิล</b>ที่ท้ายใบเสร็จ / พิมพ์เลขที่บิล / แตะบิลล่าสุด</li>
+      <li>ใส่จำนวนที่รับคืนแต่ละรายการ (คืนได้ไม่เกินที่ขาย − ที่คืนไปแล้ว) และเลือกสภาพ: <b>ดี — เข้าสต็อก</b> (กลับเข้า Lot เดิม) หรือ <b>เสีย — ไม่เข้าสต็อก</b> (บันทึกเป็นของเสีย)</li>
+      <li>ใส่เหตุผล เลือกวิธีคืนเงิน (เงินสด/โอน/พร้อมเพย์) → <b>ยืนยัน</b> → พิมพ์ใบรับคืนให้ลูกค้าเซ็น</li></ol>
+    <ul><li>บิลขายเชื่อ: ระบบลดยอดหนี้ค้างของบิลก่อน ส่วนเกินจึงคืนเงิน</li>
+      <li>คืนเงินสด: ยอดเงินที่ควรมีในกะลดลงให้อัตโนมัติ</li>
+      <li>ใบรับคืนผิด: กด <b>ยกเลิก</b> ในรายการใบรับคืนล่าสุด (สินค้าถูกตัดออกอีกครั้ง ยอดหนี้/เงินคืนกลับเหมือนเดิม)</li></ul>` },
+
+  { id: 'cancel', title: 'ยกเลิกเอกสาร (ทุกชนิด)', icon: 'bi-x-circle', roles: ['OWNER', 'MANAGER'], body: `
+    <p>ยกเลิกแล้ว <b>เลขที่เอกสารยังอยู่</b> (สถานะ ยกเลิก) และระบบคืนผลทุกส่วนให้อัตโนมัติ: สต็อก/Lot/ต้นทุน, ยอดลูกหนี้-เจ้าหนี้, ใบวางบิล, 50 ทวิ, กะ และบัญชี ต้องใส่เหตุผลทุกครั้ง</p>
+    <table class="table table-sm"><thead><tr><th>เอกสาร</th><th>ยกเลิกที่</th><th>เงื่อนไข</th></tr></thead>
+      <tr><td>บิลขาย (RC/AB/IV/IN)</td><td>ประวัติการขาย</td><td>ยังไม่มีใบรับคืน · ขายเชื่อ: ยังไม่รับชำระ ไม่อยู่ในใบวางบิล</td></tr>
+      <tr><td>ใบรับคืน (CN)</td><td>รับคืนสินค้า / ประวัติการขาย</td><td>สินค้าที่รับคืนยังอยู่ในสต็อก</td></tr>
+      <tr><td>ใบวางบิล (BN)</td><td>ลูกหนี้ → ใบวางบิล</td><td>ยังไม่มีการรับชำระ</td></tr>
+      <tr><td>ใบเสร็จรับชำระ (RV)</td><td>ลูกหนี้ → ใบเสร็จรับชำระ</td><td>— (หนี้กลับมาค้าง)</td></tr>
+      <tr><td>ตัดหนี้สูญ (WO)</td><td>ลูกหนี้ → ค้างชำระ → ตัดหนี้สูญ / ยกเลิกที่แท็บใบเสร็จรับชำระ</td><td>เจ้าของเท่านั้น</td></tr>
+      <tr><td>ใบรับสินค้า (GR)</td><td>ประวัติรับสินค้า</td><td>ยังไม่จ่ายเงิน · สินค้ายังไม่ถูกขาย</td></tr>
+      <tr><td>ใบสำคัญจ่าย (PV)</td><td>เจ้าหนี้ → ใบสำคัญจ่าย</td><td>— (หนี้กลับมาค้าง, 50 ทวิ ยกเลิก)</td></tr>
+      <tr><td>ใบคืนสินค้าผู้จำหน่าย (PR)</td><td>เจ้าหนี้ → คืนสินค้าผู้จำหน่าย</td><td>ยังไม่ถูกหักในใบสำคัญจ่าย</td></tr>
+      <tr><td>ค่าใช้จ่าย (EX)</td><td>ค่าใช้จ่าย</td><td>ค้างจ่าย: ยังไม่จ่าย</td></tr>
+      <tr><td>ยอดยกมา (OB)</td><td>ลูกหนี้/เจ้าหนี้ → ยอดยกมา</td><td>เจ้าของ · ยังไม่มีการชำระ</td></tr>
+      <tr><td>เงินเจ้าของ (OW)</td><td>เงินเจ้าของ</td><td>เจ้าของ</td></tr></table>
+    <p class="small text-muted">ถ้าเงื่อนไขไม่ผ่าน ระบบบอกว่าต้องยกเลิกเอกสารใดก่อน (เช่น ยกเลิกใบสำคัญจ่ายก่อนยกเลิกค่าใช้จ่าย) · ถ้าปิดงวดบัญชีไว้ การยกเลิกจะลงวันที่วันนี้</p>` },
+
   { id: 'sales', title: 'ประวัติขาย / ยกเลิก / คืนสินค้า', icon: 'bi-receipt', roles: ['OWNER', 'MANAGER', 'CASHIER'], body: `
     <ul><li>ค้นหาด้วยช่วงวันที่ เลขที่ หรือชื่อลูกค้า · กดเลขที่เพื่อดู/<b>พิมพ์ซ้ำ</b> (พิมพ์ครั้งที่ 2 ขึ้นไปมีคำว่า "สำเนา")</li>
       <li><b>ยกเลิก</b> (ผู้จัดการ): ยกเลิกทั้งใบ เลขที่ยังอยู่ในระบบ สินค้าคืนสต็อก — บิลขายเชื่อที่รับชำระแล้วหรืออยู่ในใบวางบิลยกเลิกไม่ได้</li>
@@ -3120,13 +3392,16 @@ var HELP = [
       <li>เลือกโหมด: <b>📷 ยิงบาร์โค้ด</b> (กล้องมือถือยิงต่อเนื่องได้ · บาร์โค้ดแพ็ค/ลังคูณจำนวนให้อัตโนมัติ)
         หรือ <b>✍️ กรอกเอง</b> (พิมพ์ชื่อ/SKU แล้วแตะสินค้าเพื่อเพิ่ม · ผู้จัดการกด "สินค้าใหม่" สร้างได้ทันที — ไม่ต้องมีบาร์โค้ด)</li>
       <li>สินค้าที่ยังไม่มีบาร์โค้ด: กด <b>+ บาร์โค้ด</b> ในรายการ แล้วยิง/สแกน/พิมพ์บาร์โค้ดบนกล่อง ระบบผูกให้ (ครั้งต่อไปยิงได้เลย)</li>
-      <li>ใส่ <b>จำนวน</b> และ <b>ทุนต่อหน่วย</b> (ก่อน VAT) · สินค้า Lot ต้องใส่ <b>Lot + วันหมดอายุ</b> · สินค้า S/N ใส่เลขเครื่องคั่นด้วยเว้นวรรค</li>
+      <li>ใส่ <b>จำนวน</b> และ <b>ทุนต่อหน่วย</b> · สินค้า Lot ต้องใส่ <b>Lot + วันหมดอายุ</b> (ดูบนกล่อง: <code>LOT</code>/Batch และ <code>EXP</code>) · สินค้า S/N ใส่เลขเครื่องคั่นด้วยเว้นวรรค</li>
+      <li><b>Lot อัตโนมัติ</b>: เวชภัณฑ์ที่มีบาร์โค้ด 2 มิติ/GS1 (พิมพ์มีวงเล็บ เช่น (01)…(17)…(10)…) ยิงครั้งเดียวได้ Lot + วันหมดอายุทันที ·
+        สินค้าที่ไม่มี Lot บนกล่อง: ใส่วันหมดอายุแล้วกด <b>สร้าง</b> ข้างช่อง Lot (ได้ Lot เช่น EXP270630)</li>
       <li>เลือก <b>ซื้อเชื่อ</b> (เข้าเจ้าหนี้) หรือ <b>ซื้อเงินสด</b> (เลือกวิธีจ่าย)</li>
       <li>เลือกประเภทหลักฐาน + กด <b>📷 ถ่ายรูปใบเสร็จ</b> → <b>บันทึกรับสินค้า</b></li></ol>
     <ul><li>ร่างใบรับสินค้าเก็บในเครื่องอัตโนมัติ ปิดหน้าแล้วกลับมาทำต่อได้ (รูปที่ยังไม่บันทึกจะไม่ถูกเก็บ)</li>
       <li>ยิงเจอบาร์โค้ดที่ยังไม่มีในระบบ: ระบบถาม <b>ผูกกับสินค้าเดิม</b> (ใส่จำนวนต่อหน่วย เช่น แพ็ค 10) หรือ <b>สร้างสินค้าใหม่</b> (ผู้จัดการ)</li>
       <li>ติ๊ก/เอาติ๊กออก <b>"ใบกำกับผู้ขายมี VAT 7%"</b> ตามบิลที่ได้รับ (ซื้อจากร้านเล็กที่ไม่เก็บ VAT ให้เอาติ๊กออก) · ร้านไม่จด VAT: VAT ที่จ่ายรวมเป็นต้นทุนสินค้าให้อัตโนมัติ</li>
-      <li>ดูใบรับสินค้าย้อนหลัง/แนบรูปเพิ่ม: เมนู <b>ประวัติรับสินค้า</b></li></ul>` },
+      <li>ดูใบรับสินค้าย้อนหลัง/แนบรูปเพิ่ม: เมนู <b>ประวัติรับสินค้า</b></li>
+      <li><b>บันทึกผิด</b> (ยอด/VAT/จำนวนผิด): ผู้จัดการกด <b>ยกเลิก</b> ในประวัติรับสินค้า แล้วรับเข้าใหม่ — ทำได้เมื่อยังไม่จ่ายเงินและสินค้ายังไม่ถูกขาย (ถ้าขาย/จ่ายแล้ว ใช้ "คืนสินค้าผู้จำหน่าย" หรือ "ปรับยอด")</li></ul>` },
 
   { id: 'stock', title: 'สต็อกและวันหมดอายุ', icon: 'bi-boxes', roles: R_ALL4, body: `
     <ul><li>แท็บ <b>ทั้งหมด</b>: คงเหลือ จุดสั่งซื้อ ที่เก็บ (ผู้จัดการเห็นทุนและมูลค่า) · กดชื่อสินค้าดู Lot, S/N และความเคลื่อนไหว</li>
@@ -3252,7 +3527,7 @@ var HELP = [
 ];
 
 /** หน้าไหน → หัวข้อคู่มือไหน */
-var HELP_MAP = { dashboard: 'start', menu: 'start', pos: 'pos', sales: 'sales', receive: 'receive', purchases: 'receive',
+var HELP_MAP = { dashboard: 'start', menu: 'start', pos: 'pos', sales: 'sales', returns: 'returns', receive: 'receive', purchases: 'receive',
   stock: 'stock', count: 'count', adjust: 'adjust', products: 'products', customers: 'customers', suppliers: 'customers',
   ar: 'ar', ap: 'ap', expenses: 'expenses', owner: 'owner', reports: 'reports', settings: 'settings', doc: 'print' };
 
